@@ -74,6 +74,27 @@
                     </tbody>
                 </table>
             </section>
+            <h2 class="single-use-heading">Active single-use rules</h2>
+            <section class="table-card" aria-label="Active single-use rules">
+                <table>
+                    <thead><tr><th>Firing time</th><th>Controls</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+                    <tbody>
+                        {{ range .SingleUseRules }}
+                        <tr>
+                            <td>{{ if .HasTime }}<time datetime="{{ .FiringTime.Format "2006-01-02T15:04:05Z07:00" }}">{{ .FiringTime.Format "2006-01-02 15:04:05 MST" }}</time>{{ else }}Time unavailable{{ end }}</td>
+                            <td>
+                                {{ range .Receivers }}
+                                <div><span class="tag control">{{ template "device-label" (deviceView .DeviceName) }}</span> {{ .Key }}: {{ .Value }}</div>
+                                {{ end }}
+                            </td>
+                            <td class="actions"><button type="button" class="delete-button" data-delete-single-use="{{ .ID }}">Delete</button></td>
+                        </tr>
+                        {{ else }}
+                        <tr><td colspan="3" class="empty">No active single-use rules.</td></tr>
+                        {{ end }}
+                    </tbody>
+                </table>
+            </section>
         </main>
 
         <div id="rule-modal" class="modal" hidden aria-hidden="true">

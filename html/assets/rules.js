@@ -214,6 +214,19 @@
             button.disabled = false;
         }
     }));
+    document.querySelectorAll('[data-delete-single-use]').forEach(button => button.addEventListener('click', async () => {
+        if (!window.confirm('Delete this scheduled rule?')) return;
+        button.disabled = true;
+        try {
+            const response = await fetch('/api/rules/single-use/' + encodeURIComponent(button.dataset.deleteSingleUse), { method: 'DELETE' });
+            if (!response.ok && response.status !== 404) throw new Error(await response.text());
+            window.location.reload();
+        } catch (error) {
+            message.textContent = error.message || 'Could not delete scheduled rule.';
+            message.hidden = false;
+            button.disabled = false;
+        }
+    }));
     document.querySelectorAll("[data-close-modal]").forEach(button => button.addEventListener("click", closeModal));
     document.querySelector("[data-add-trigger]").addEventListener("click", () => addTrigger());
     document.querySelector("[data-add-receiver]").addEventListener("click", () => addReceiver());

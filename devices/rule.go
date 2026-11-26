@@ -13,10 +13,35 @@ import (
 )
 
 type Rule struct {
+	ID               string
 	Triggers         []Trigger
 	Receivers        []Receiver
 	SingleUse        bool
 	lastFiredUpdates []*time.Time
+}
+
+// ScheduledTime extracts the deadline used by time-based single-use rules.
+func (r *Rule) ScheduledTime() (time.Time, bool) {
+	parts := make(map[string]int)
+	for _, trigger := range r.Triggers {
+		if trigger.Device.GetName() != "time" || trigger.Condition == nil {
+			continue
+		}
+		if trigger.Condition.Operator != "==" && trigger.Condition.Operator != "=" {
+			continue
+		}
+		value, err := strconv.Atoi(fmt.Sprint(trigger.Condition.Value))
+		if err != nil {
+			return time.Time{}, false
+		}
+		parts[trigger.Key] = value
+	}
+	for _, key := range []string{"year", "month", "day", "hour", "minute", "second"} {
+		if _, ok := parts[key]; !ok {
+			return time.Time{}, false
+		}
+	}
+	return time.Date(parts["year"], time.Month(parts["month"]), parts["day"], parts["hour"], parts["minute"], parts["second"], 0, time.Local), true
 }
 
 type Trigger struct {
@@ -175,7 +200,7 @@ func NewRule(config core.RuleConfig, devices map[string]DeviceInterface) *Rule {
 		log.Printf("Skipping invalid rule: %v", err)
 		return nil
 	}
-	r := Rule{}
+	r := Rule{ID: uuid.NewString()}
 	r.SingleUse = false
 	for _, triggerConfig := range config.Triggers {
 		if _, ok := devices[triggerConfig.DeviceName]; !ok {

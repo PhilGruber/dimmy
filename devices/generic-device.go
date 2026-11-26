@@ -317,7 +317,7 @@ func (d *GenericDevice) GetMessageHandler(_ chan core.SwitchRequest, _ DeviceInt
 		for key, value := range data {
 			for _, control := range d.Controls {
 				if control.Name == key {
-					log.Printf("[%32s] Received new %s: %v\n", d.Name, key, value, value)
+					log.Printf("[%32s] Received new %s: %v\n", d.Name, key, value)
 					d.setControlValue(key, value, false)
 					continue
 				}
@@ -326,7 +326,7 @@ func (d *GenericDevice) GetMessageHandler(_ chan core.SwitchRequest, _ DeviceInt
 
 		for _, sensor := range d.Sensors {
 			if value, ok := data[sensor.Name]; ok {
-				log.Printf("[%32s] Received new %s: %v\n", d.Name, sensor.Name, value, value)
+				log.Printf("[%32s] Received new %s: %v\n", d.Name, sensor.Name, value)
 				d.setSensorValue(sensor.Name, value)
 			}
 		}

@@ -592,10 +592,12 @@ func (s *Server) AddSingleUseRule(webroot string) http.HandlerFunc {
 
 			log.Printf("Rec: %v\n", ruleConfig.Receivers[0])
 
+			s.rulesMutex.Lock()
 			rule := dimmyDevices.NewRule(ruleConfig, s.deviceSnapshot())
 			rule.SingleUse = true
 
 			s.rules = append(s.rules, rule)
+			s.rulesMutex.Unlock()
 
 			return
 		}
@@ -732,15 +734,70 @@ func (s *Server) EditRules(webroot string) http.HandlerFunc {
 			}
 		}
 		err = templ.Execute(output, struct {
-			RuleGroups    []ruleRoomGroup
-			RulesJSON     template.JS
-			DevicesJSON   template.JS
-			AssetsVersion string
-		}{RuleGroups: groupRulesByRoom(configuredRules, s.deviceSnapshot()), RulesJSON: template.JS(rulesJSON), DevicesJSON: template.JS(devicesJSON), AssetsVersion: fmt.Sprintf("%x", assetsHash.Sum(nil))})
+			RuleGroups     []ruleRoomGroup
+			SingleUseRules []singleUseRuleView
+			RulesJSON      template.JS
+			DevicesJSON    template.JS
+			AssetsVersion  string
+		}{RuleGroups: groupRulesByRoom(configuredRules, s.deviceSnapshot()), SingleUseRules: s.activeSingleUseRules(), RulesJSON: template.JS(rulesJSON), DevicesJSON: template.JS(devicesJSON), AssetsVersion: fmt.Sprintf("%x", assetsHash.Sum(nil))})
 		if err != nil {
 			log.Println(err)
 			return
 		}
+	}
+}
+
+type singleUseRuleView struct {
+	ID         string
+	FiringTime time.Time
+	HasTime    bool
+	Receivers  []core.ReceiverConfig
+}
+
+func (s *Server) activeSingleUseRules() []singleUseRuleView {
+	s.rulesMutex.Lock()
+	defer s.rulesMutex.Unlock()
+	views := make([]singleUseRuleView, 0)
+	for _, rule := range s.rules {
+		if !rule.SingleUse {
+			continue
+		}
+		deadline, known := rule.ScheduledTime()
+		view := singleUseRuleView{ID: rule.ID, FiringTime: deadline, HasTime: known}
+		for _, receiver := range rule.Receivers {
+			view.Receivers = append(view.Receivers, core.ReceiverConfig{DeviceName: receiver.Device.GetName(), Key: receiver.Key, Value: receiver.Value})
+		}
+		views = append(views, view)
+	}
+	sort.SliceStable(views, func(i, j int) bool {
+		if views[i].HasTime != views[j].HasTime {
+			return views[i].HasTime
+		}
+		return views[i].FiringTime.Before(views[j].FiringTime)
+	})
+	return views
+}
+
+func (s *Server) DeleteSingleUseRule() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			w.Header().Set("Allow", "DELETE")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.rulesMutex.Lock()
+		defer s.rulesMutex.Unlock()
+		for index, rule := range s.rules {
+			if rule.SingleUse && rule.ID != "" && rule.ID == r.PathValue("id") {
+				for _, trigger := range rule.Triggers {
+					trigger.Device.RemoveRule(rule)
+				}
+				s.rules = append(s.rules[:index], s.rules[index+1:]...)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		http.Error(w, "single-use rule no longer exists", http.StatusNotFound)
 	}
 }
 
@@ -822,6 +879,8 @@ func (s *Server) SaveRules() http.HandlerFunc {
 			http.Error(output, "invalid rules: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		s.rulesMutex.Lock()
+		defer s.rulesMutex.Unlock()
 		s.mutex.Lock()
 		defer s.mutex.Unlock()
 		devices := s.devices

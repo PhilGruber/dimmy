@@ -35,6 +35,7 @@ type Server struct {
 	historyDB       *core.HistoryDatabase
 	mqttClient      mqtt.Client
 	mutex           sync.RWMutex
+	rulesMutex      sync.Mutex
 }
 
 func main() {
@@ -211,6 +212,7 @@ func (s *Server) Start(config *core.ServerConfig) {
 	http.Handle("/rules/add-single-use", s.AddSingleUseRule(config.WebRoot))
 	http.Handle("/rules/edit", s.EditRules(config.WebRoot))
 	http.Handle("/api/rules", s.SaveRules())
+	http.Handle("/api/rules/single-use/{id}", s.DeleteSingleUseRule())
 	http.Handle("/api/sensor-history/{device}/{sensor}", s.LoadSensorHistory(s.historyDB))
 	http.Handle("/sensor-history", s.ShowSensorHistory(config.WebRoot))
 	http.Handle("/", s.ShowDashboard(config.WebRoot))
@@ -287,6 +289,8 @@ func (s *Server) eventLoop(mqttServer string) {
 }
 
 func (s *Server) processRules(now time.Time) {
+	s.rulesMutex.Lock()
+	defer s.rulesMutex.Unlock()
 	var firedRules []int
 	var scheduled []*dimmyDevices.Rule
 	for idx, rule := range s.rules {
