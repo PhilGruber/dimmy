@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+case "${1:-}" in
+    remove|deconfigure)
+        if [ -d /run/systemd/system ]; then
+            deb-systemd-invoke stop dimmyd.service >/dev/null || true
+        else
+            invoke-rc.d dimmyd stop || true
+        fi
+        ;;
+esac
+exit 0

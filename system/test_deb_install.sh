@@ -41,10 +41,13 @@ printf '/etc/init.d/dimmyd\n' > "$TEST_DIR/expected-conffiles"
 cmp "$TEST_DIR/expected-conffiles" "$TEST_DIR/control/conffiles"
 
 # Redirect install paths and stub account/ownership commands.
+for script in postinst prerm postrm; do
 sed -e "s|/etc/dimmy|$ROOT/etc/dimmy|g" \
     -e "s|/usr/share/dimmy|$ROOT/usr/share/dimmy|g" \
     -e "s|/var/lib/dimmy|$ROOT/var/lib/dimmy|g" \
-    "$TEST_DIR/control/postinst" > "$TEST_DIR/postinst"
+    -e "s|/run/systemd/system|$ROOT/run/systemd/system|g" \
+    "$TEST_DIR/control/$script" > "$TEST_DIR/$script"
+done
 for name in chown; do
     printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/bin/$name"
     chmod 755 "$TEST_DIR/bin/$name"
@@ -52,11 +55,29 @@ done
 printf '#!/bin/sh\nif [ "$1" = passwd ]; then\n    echo "dimmy:x:999:999::%s:/usr/sbin/nologin"\nfi\n' "$ROOT/var/lib/dimmy" > "$TEST_DIR/bin/getent"
 chmod 755 "$TEST_DIR/bin/getent"
 
+# Never call the host's service manager from this isolated test.
+SERVICE_LOG="$TEST_DIR/service.log"
+export DIMMY_TEST_SERVICE_LOG="$SERVICE_LOG"
+for name in deb-systemd-helper deb-systemd-invoke systemctl update-rc.d invoke-rc.d; do
+    cat > "$TEST_DIR/bin/$name" <<'STUB'
+#!/bin/sh
+echo "$(basename "$0") $*" >> "$DIMMY_TEST_SERVICE_LOG"
+if [ "$1" = --quiet ] && [ "$2" = was-enabled ] && [ "${DIMMY_TEST_DISABLED:-0}" = 1 ]; then
+    exit 1
+fi
+exit 0
+STUB
+    chmod 755 "$TEST_DIR/bin/$name"
+done
+mkdir -p "$ROOT/run/systemd/system"
+
 configure() {
-    PATH="$TEST_DIR/bin:$PATH" bash "$TEST_DIR/postinst" configure
+    PATH="$TEST_DIR/bin:$PATH" bash "$TEST_DIR/postinst" configure "$@"
 }
 
 configure
+grep -Fxq 'deb-systemd-invoke start dimmyd.service' "$SERVICE_LOG"
+grep -Fxq 'deb-systemd-helper enable dimmyd.service' "$SERVICE_LOG"
 [[ -d "$ROOT/var/lib/dimmy/scripts" ]]
 for name in "${CONFIGS[@]}"; do
     cmp "$ROOT/etc/dimmy/$name" "$REPO/$name.example"
@@ -79,7 +100,8 @@ cp -a "$DATABASE" "$TEST_DIR/expected-database"
 
 for iteration in 1 2; do
     unpack
-    configure
+    configure 0.0.0-test
+    grep -Fxq 'deb-systemd-invoke try-restart dimmyd.service' "$SERVICE_LOG"
     for name in dimmyd.conf.yaml rules.conf.yaml dimmy.conf.example; do
         cmp "$CONFIG/$name" "$TEST_DIR/expected-config/$name"
     done
@@ -92,4 +114,35 @@ for iteration in 1 2; do
     [[ ! -e "$CONFIG/missing-local-config" ]]
 done
 
-echo 'Debian install test passed (fresh install and repeated upgrades).'
+# Disabled services stay disabled; upgrade does not stop a running service early.
+: > "$SERVICE_LOG"
+DIMMY_TEST_DISABLED=1 configure 0.0.0-test
+grep -Fxq 'deb-systemd-helper update-state dimmyd.service' "$SERVICE_LOG"
+! grep -Fq 'deb-systemd-helper enable ' "$SERVICE_LOG"
+PATH="$TEST_DIR/bin:$PATH" sh "$TEST_DIR/prerm" upgrade 0.0.1
+! grep -Fq ' stop ' "$SERVICE_LOG"
+
+# Removal stops the service but retains configuration and all user data.
+PATH="$TEST_DIR/bin:$PATH" sh "$TEST_DIR/prerm" remove
+PATH="$TEST_DIR/bin:$PATH" sh "$TEST_DIR/postrm" remove
+grep -Fxq 'deb-systemd-invoke stop dimmyd.service' "$SERVICE_LOG"
+cmp "$CONFIG/dimmyd.conf.yaml" "$TEST_DIR/expected-config/dimmyd.conf.yaml"
+
+# Purge removes generated config; scripts/history remain recoverable.
+PATH="$TEST_DIR/bin:$PATH" sh "$TEST_DIR/postrm" purge
+for name in "${CONFIGS[@]}"; do [[ ! -e "$CONFIG/$name" && ! -L "$CONFIG/$name" ]]; done
+cmp "$DATABASE/scripts/custom.sh" "$TEST_DIR/expected-database/scripts/custom.sh"
+cmp "$DATABASE/dimmy.db" "$TEST_DIR/expected-database/dimmy.db"
+grep -Fxq 'deb-systemd-helper purge dimmyd.service' "$SERVICE_LOG"
+
+# Exercise the SysV path as well.
+rmdir "$ROOT/run/systemd/system"
+: > "$SERVICE_LOG"
+configure
+configure 0.0.0-test
+PATH="$TEST_DIR/bin:$PATH" sh "$TEST_DIR/prerm" remove
+grep -Fxq 'invoke-rc.d dimmyd start' "$SERVICE_LOG"
+grep -Fxq 'invoke-rc.d dimmyd try-restart' "$SERVICE_LOG"
+grep -Fxq 'invoke-rc.d dimmyd stop' "$SERVICE_LOG"
+
+echo 'Debian lifecycle test passed (install, upgrades, disabled services, remove, purge, systemd and SysV).'

@@ -16,12 +16,7 @@ type ZLight struct {
 }
 
 func NewZLight(config core.DeviceConfig) *ZLight {
-	d := makeZLight(config)
-	return &d
-}
-
-func makeZLight(config core.DeviceConfig) ZLight {
-	d := ZLight{}
+	d := &ZLight{}
 	d.Icon = "💡"
 	d.setBaseConfig(config)
 	d.MqttState = d.protocol.StateTopic(config.Topic)

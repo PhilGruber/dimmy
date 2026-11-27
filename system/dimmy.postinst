@@ -44,6 +44,29 @@ for CFG_FILE in "${CFG_FILES[@]}"; do
     fi
 done
 
-chown -R dimmy:dimmy /etc/dimmy /usr/share/dimmy /var/lib/dimmy
+chown -R dimmy:dimmy /etc/dimmy /var/lib/dimmy
+
+# Retain administrator enable/disable and policy-rc.d choices.
+deb-systemd-helper unmask dimmyd.service >/dev/null || true
+if deb-systemd-helper --quiet was-enabled dimmyd.service; then
+    deb-systemd-helper enable dimmyd.service >/dev/null || true
+else
+    deb-systemd-helper update-state dimmyd.service >/dev/null || true
+fi
+update-rc.d dimmyd defaults >/dev/null
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+    if [ -n "${2:-}" ]; then
+        deb-systemd-invoke try-restart dimmyd.service >/dev/null || true
+    else
+        deb-systemd-invoke start dimmyd.service >/dev/null || true
+    fi
+else
+    if [ -n "${2:-}" ]; then
+        invoke-rc.d dimmyd try-restart || true
+    else
+        invoke-rc.d dimmyd start || true
+    fi
+fi
 
 exit 0

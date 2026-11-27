@@ -11,10 +11,9 @@
 .idea
 
 dimmyd.conf.yaml
-go.sum
 html/assets/jquery.js
-dimmy
-dimmyd
+/dimmy
+/dimmyd
 deb/
 .version
 

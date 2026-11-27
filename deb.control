@@ -2,6 +2,6 @@ Package: dimmy
 Version: __version__
 Maintainer: Phil Gruber <phil@gruber.au>
 Architecture: __arch__
-Depends: adduser, lsb-base
+Depends: adduser, lsb-base, init-system-helpers (>= 1.54~)
 Description: A small home automation system.
   It can control lights, blinds, and other devices via MQTT. It contains a daemon, a CLI client, a JSON API and a web interface.

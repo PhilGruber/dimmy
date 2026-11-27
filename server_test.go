@@ -36,7 +36,8 @@ func TestInitializeRoomDashboards(t *testing.T) {
 	s := &Server{}
 	s.initialize(config)
 
-	require.Len(t, s.dashboards, 4)
+	require.Len(t, s.dashboards, 5)
+	require.Len(t, s.dashboards["rooms"], 2)
 	require.NotContains(t, s.dashboards, "")
 	for room, names := range map[string][]string{
 		"Kitchen": {"kitchen-light", "kitchen-sensor"},
