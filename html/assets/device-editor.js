@@ -67,6 +67,60 @@
         select.value = value;
     }
 
+    const fieldSection = document.getElementById('generic-fields');
+    const fieldList = document.getElementById('generic-field-list');
+    const fieldTemplate = document.getElementById('generic-field-template');
+    const addField = document.getElementById('add-generic-field');
+    let originalFields;
+
+    function appendField(field = {}) {
+        const row = fieldTemplate.content.firstElementChild.cloneNode(true);
+        const name = row.querySelector('[data-field="name"]');
+        name.value = field.Name ?? '';
+        name.readOnly = field.Name !== undefined;
+        const fieldType = row.querySelector('[data-field="type"]');
+        const currentType = field.Type === undefined ? 'sensor' : `control:${field.Type}`;
+        selectValue(fieldType, currentType, field.Type || 'Unspecified control');
+        row.querySelector('[data-field="icon"]').value = field.Icon ?? '';
+        row.querySelector('[data-field="hidden"]').checked = field.Hidden ?? false;
+        const remove = row.querySelector('[data-action="remove"]');
+        if (field.Name) remove.setAttribute('aria-label', `Remove field ${field.Name}`);
+        remove.addEventListener('click', () => {
+            row.remove();
+            addField.focus();
+        });
+        fieldList.append(row);
+        return name;
+    }
+
+    function readFields() {
+        return JSON.stringify([...fieldList.children].map(row => {
+            const name = row.querySelector('[data-field="name"]');
+            const value = row.querySelector('[data-field="type"]').value;
+            return {
+                name: name.readOnly ? name.value : name.value.trim(),
+                type: value === 'sensor' ? null : value.slice('control:'.length),
+                icon: row.querySelector('[data-field="icon"]').value,
+                hidden: row.querySelector('[data-field="hidden"]').checked
+            };
+        }));
+    }
+
+    function showFields() {
+        const visible = ['device', 'sensor'].includes(type.value);
+        fieldSection.hidden = fieldSection.disabled = !visible;
+    }
+
+    function loadFields(options) {
+        fieldList.replaceChildren();
+        const sensors = options?.Sensors?.length ? options.Sensors : (options?.Fields || []).map(Name => ({ Name }));
+        for (const field of [...sensors, ...(options?.Controls || [])]) appendField(field);
+        originalFields = readFields();
+        showFields();
+    }
+
+    addField.addEventListener('click', () => appendField().focus());
+    type.addEventListener('change', showFields);
     function openDevice(device) {
             active = { device };
             members = [...(device.Options?.Devices || [])];
@@ -81,6 +135,7 @@
             form.elements.max.value = device.Options?.Max ?? '';
             selectValue(type, device.Type);
             selectValue(protocol, device.Protocol, 'Default');
+            loadFields(device.Options);
             renderMembers();
             form.dispatchEvent(new Event('device-loaded'));
             document.getElementById('save-device-topic').textContent = device.Topic;
@@ -110,6 +165,10 @@
         for (const key of ['label', 'icon', 'min', 'max']) values[key] = form.elements[key].value;
         values.hidden = String(form.elements.hidden.checked);
         if (type.value === 'group') values.members = JSON.stringify(members);
+        if (!fieldSection.disabled) {
+            const fields = readFields();
+            if (fields !== originalFields) values.fields = fields;
+        }
         submit.disabled = true;
         try {
             const response = await fetch('/devices/edit/save', {

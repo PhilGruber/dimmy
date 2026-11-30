@@ -159,3 +159,112 @@ func TestEditGroupMembers(t *testing.T) {
 		}
 	}
 }
+
+// Field edits must preserve metadata that the form does not expose and must not
+// bring back deprecated fields after their replacement is removed.
+func TestEditGenericDeviceFields(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "config.yaml")
+	config := `devices:
+  - name: station
+    type: sensor
+    options:
+      sensors:
+        - name: temperature
+          history: true
+          value_icons: {warm: hot}
+          extension: keep
+        - name: obsolete
+      controls:
+        - name: fan
+          type: scale
+          min: 10
+  - name: legacy
+    type: device
+    options:
+      fields: [humidity]
+  - name: lamp
+    type: light
+`
+	require.NoError(t, os.WriteFile(filename, []byte(config), 0600))
+	s := &Server{config: &core.ServerConfig{Filename: filename}}
+
+	page := httptest.NewRecorder()
+	s.EditDevices("html").ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/devices/edit?name=station", nil))
+	require.Equal(t, http.StatusOK, page.Code)
+	require.Contains(t, page.Body.String(), `id="generic-field-template"`)
+	require.Contains(t, page.Body.String(), `"Name":"temperature"`)
+	require.Contains(t, page.Body.String(), `"Fields":["humidity"]`)
+
+	save := func(name, deviceType string, fields *string) *httptest.ResponseRecorder {
+		t.Helper()
+		form := url.Values{"name": {name}, "type": {deviceType}}
+		if fields != nil {
+			form.Set("fields", *fields)
+		}
+		request := httptest.NewRequest(http.MethodPost, "/devices/edit/save", strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		s.SaveDeviceEdits().ServeHTTP(response, request)
+		return response
+	}
+
+	require.Equal(t, http.StatusOK, save("legacy", "device", nil).Code)
+	devices, err := core.LoadConfiguredDevices(filename)
+	require.NoError(t, err)
+	require.Equal(t, []string{"humidity"}, *devices[1].Options.Fields)
+
+	invalid := []struct{ name, deviceType, fields string }{
+		{"station", "sensor", `null`},
+		{"station", "sensor", `[{"name":" " }]`},
+		{"station", "sensor", `[{"name":"fan","type":"bad"}]`},
+		{"station", "sensor", `[{"name":"dup"},{"name":"dup"}]`},
+		{"lamp", "light", `[]`},
+	}
+	before, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	for _, tc := range invalid {
+		response := save(tc.name, tc.deviceType, &tc.fields)
+		require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	}
+	after, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+
+	fields := `[
+		{"name":"temperature","icon":"🌡️","hidden":true},
+		{"name":"fan","type":"bool","icon":"fan.png","hidden":true},
+		{"name":"brightness","type":"scale"},
+		{"name":"pressure"}
+	]`
+	response := save("station", "sensor", &fields)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	devices, err = core.LoadConfiguredDevices(filename)
+	require.NoError(t, err)
+	options := devices[0].Options
+	require.Len(t, *options.Sensors, 2)
+	temperature := (*options.Sensors)[0]
+	require.Equal(t, "temperature", temperature.Name)
+	require.Equal(t, "🌡️", temperature.Icon)
+	require.True(t, temperature.Hidden)
+	require.True(t, *temperature.History)
+	require.Equal(t, map[string]string{"warm": "hot"}, temperature.ValueIcons)
+	require.Equal(t, "pressure", (*options.Sensors)[1].Name)
+	require.Len(t, *options.Controls, 2)
+	fan := (*options.Controls)[0]
+	require.Equal(t, core.ControlTypeBool, fan.Type)
+	require.Equal(t, "fan.png", fan.Icon)
+	require.True(t, fan.Hidden)
+	require.Equal(t, 10, *fan.Min)
+	require.Equal(t, "brightness", (*options.Controls)[1].Name)
+	contents, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Contains(t, string(contents), "extension: keep")
+
+	empty := "[]"
+	response = save("legacy", "device", &empty)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	devices, err = core.LoadConfiguredDevices(filename)
+	require.NoError(t, err)
+	require.Nil(t, devices[1].Options.Fields)
+	require.Empty(t, *devices[1].Options.Sensors)
+}

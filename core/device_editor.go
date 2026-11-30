@@ -12,12 +12,13 @@ import (
 var ErrDeviceNotFound = errors.New("configured device not found")
 
 type DeviceEditorFields struct {
-	Hidden  *bool
-	Label   string
-	Icon    string
-	Min     *int
-	Max     *int
-	Devices *[]string
+	Hidden        *bool
+	Label         string
+	Icon          string
+	Min           *int
+	Max           *int
+	Devices       *[]string
+	GenericFields *[]DeviceFieldEdit
 }
 
 func LoadConfiguredDevices(filename string) ([]DeviceConfig, error) {
@@ -121,7 +122,7 @@ func UpdateDeviceFields(filename, name, deviceType, room, protocol string, field
 				break
 			}
 		}
-		if options == nil && (fields[0].Min != nil || fields[0].Max != nil || fields[0].Hidden != nil || fields[0].Devices != nil) {
+		if options == nil && (fields[0].Min != nil || fields[0].Max != nil || fields[0].Hidden != nil || fields[0].Devices != nil || fields[0].GenericFields != nil) {
 			options = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 			target.Content = append(target.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "options"}, options)
 		}
@@ -139,6 +140,11 @@ func UpdateDeviceFields(filename, name, deviceType, room, protocol string, field
 			}
 			if fields[0].Devices != nil {
 				if err := setField(options, "devices", *fields[0].Devices); err != nil {
+					return err
+				}
+			}
+			if fields[0].GenericFields != nil {
+				if err := updateGenericFields(options, *fields[0].GenericFields, setField); err != nil {
 					return err
 				}
 			}
