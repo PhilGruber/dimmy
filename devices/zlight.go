@@ -2,6 +2,7 @@ package devices
 
 import (
 	"log"
+	"sync/atomic"
 	"time"
 
 	"github.com/PhilGruber/dimmy/core"
@@ -13,6 +14,7 @@ import (
 type ZLight struct {
 	Light
 	StupidHack bool
+	forceOff   atomic.Bool
 }
 
 func NewZLight(config core.DeviceConfig) *ZLight {
@@ -55,26 +57,52 @@ func NewZLight(config core.DeviceConfig) *ZLight {
 	return d
 }
 
+func (l *ZLight) ProcessRequest(request core.SwitchRequest) {
+	l.Dimmable.ProcessRequest(request)
+	if _, zigbee := l.protocol.(transform.ZigbeeProtocol); zigbee {
+		l.forceOff.Store(request.Force && l.GetTarget() == 0)
+	}
+}
+
+func (l *ZLight) UpdateValue() (float64, bool) {
+	value, changed := l.Dimmable.UpdateValue()
+	if value == 0 && l.GetTarget() == 0 && l.GetCurrent() == 0 {
+		// A manual off request can retry even if the last send left our level at zero.
+		changed = l.forceOff.Swap(false) || changed
+	}
+	return value, changed
+}
+
 func (l *ZLight) PublishValue(mqtt mqtt.Client) {
 	tt := time.Now()
-	newVal := l.PercentageToValue(l.GetCurrent())
-	var state string
-	if newVal == l.LastSent {
+	current := l.GetCurrent()
+	newVal := l.PercentageToValue(current)
+	_, zigbee := l.protocol.(transform.ZigbeeProtocol)
+	zigbeeOff := zigbee && current == 0
+	if zigbeeOff {
+		newVal = 0
+	} else if zigbee {
+		newVal = max(1, newVal)
+	}
+	if newVal == l.LastSent && !zigbeeOff {
 		return
 	}
 	l.LastChanged = &tt
 	l.LastSent = newVal
 
-	if newVal > 0 || l.transition == true {
+	state := "OFF"
+	if !zigbeeOff && (newVal > 0 || l.transition) {
 		state = "ON"
-	} else {
-		state = "OFF"
 	}
 
 	msg := make(map[string]any)
 	msg["state"] = state
-	msg["brightness"] = newVal
-	if l.transition {
+	// An instant Zigbee off uses the on/off command. Including brightness
+	// zero or a zero-length transition makes the bridge use level control.
+	if !zigbeeOff {
+		msg["brightness"] = newVal
+	}
+	if l.transition && (!zigbeeOff || l.TransitionTime > 0) {
 		msg["transition"] = l.TransitionTime
 	}
 	topic, s, err := l.protocol.Encode(l.GetMqttTopic(), msg)
@@ -95,18 +123,20 @@ func (l *ZLight) GetMessageHandler(channel chan core.SwitchRequest, sw DeviceInt
 			log.Printf("[%32s] Error: %s\n", l.Name, err.Error())
 			return
 		}
-		if data["brightness"] != nil {
+		if data["state"] == "OFF" {
+			l.SetCurrent(0)
+		} else if data["brightness"] != nil {
 			brightness, ok := transform.IntValue(data["brightness"])
 			if !ok {
 				log.Printf("[%32s] Invalid brightness: %v", l.Name, data["brightness"])
 				return
 			}
-			l.SetCurrent(l.ValueToPercentage(brightness))
-		}
-		if data["state"] != nil {
-			if data["state"] == "OFF" {
-				l.SetCurrent(0)
+			current := l.ValueToPercentage(brightness)
+			if _, zigbee := l.protocol.(transform.ZigbeeProtocol); zigbee && data["state"] == "ON" && current == 0 {
+				// A lamp can be on at or below its configured minimum level.
+				current = 1
 			}
+			l.SetCurrent(current)
 		}
 		l.parseDefaultValues(data)
 		if l.transition {
