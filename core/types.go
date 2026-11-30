@@ -142,6 +142,7 @@ func (s *Sensor) GetIconHtml() template.HTML {
 }
 
 type ServerConfig struct {
+	UserPassword  string         `yaml:"user_password,omitempty" json:"-"`
 	Port          int            `yaml:"port"`
 	MqttServer    string         `yaml:"mqtt_server"`
 	MqttUsername  string         `yaml:"mqtt_username,omitempty"`

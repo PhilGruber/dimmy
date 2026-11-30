@@ -11,6 +11,7 @@
 .idea
 
 dimmyd.conf.yaml
+/dimmyd.conf.yaml.session-key
 html/assets/jquery.js
 /dimmy
 /dimmyd

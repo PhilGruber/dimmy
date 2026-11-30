@@ -52,8 +52,7 @@ func main() {
 
 	config, err := core.LoadConfig()
 	if err != nil {
-		log.Println(err.Error())
-		return
+		log.Fatal(err)
 	}
 
 	historyDB, err := core.OpenHistoryDatabase(config.DatabasePath)
@@ -188,6 +187,10 @@ func (s *Server) newGenericDevice(config core.DeviceConfig) *dimmyDevices.Generi
 }
 
 func (s *Server) Start(config *core.ServerConfig) {
+	handler, err := requireUserPassword(s.routes(config.WebRoot), config.UserPassword, config.Filename)
+	if err != nil {
+		log.Fatal(err)
+	}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
@@ -199,26 +202,31 @@ func (s *Server) Start(config *core.ServerConfig) {
 	go s.processRequests()
 	go s.eventLoop(config.MqttServer)
 
-	assets := http.FileServer(http.Dir(config.WebRoot + "/assets"))
-	http.Handle("/assets/", http.StripPrefix("/assets/", assets))
-	http.Handle("/api/switch", s.ReceiveRequest())
-	http.Handle("/api/status", s.ShowStatus(&s.devices))
-	http.Handle("/dashboard/{dashboard}", s.ShowDashboard(config.WebRoot))
-	http.Handle("/devices/new-devices", s.ShowUnknownDevices(config.WebRoot))
-	http.Handle("/devices/new-devices/save", s.SaveUnknownDevice())
-	http.Handle("/devices/edit", s.EditDevices(config.WebRoot))
-	http.Handle("/devices", s.EditDevices(config.WebRoot))
-	http.Handle("/devices/edit/save", s.SaveDeviceEdits())
-	http.Handle("/rules/add-single-use", s.AddSingleUseRule(config.WebRoot))
-	http.Handle("/rules/edit", s.EditRules(config.WebRoot))
-	http.Handle("/api/rules", s.SaveRules())
-	http.Handle("/api/rules/single-use/{id}", s.DeleteSingleUseRule())
-	http.Handle("/api/sensor-history/{device}/{sensor}", s.LoadSensorHistory(s.historyDB))
-	http.Handle("/sensor-history", s.ShowSensorHistory(config.WebRoot))
-	http.Handle("/", s.ShowDashboard(config.WebRoot))
-
 	log.Printf("Listening on port %d", config.Port)
-	log.Fatal(newHTTPServer(fmt.Sprintf(":%d", config.Port), http.DefaultServeMux).ListenAndServe())
+	log.Fatal(newHTTPServer(fmt.Sprintf(":%d", config.Port), handler).ListenAndServe())
+}
+
+func (s *Server) routes(webRoot string) http.Handler {
+	mux := http.NewServeMux()
+	assets := http.FileServer(http.Dir(webRoot + "/assets"))
+	mux.Handle("/assets/", http.StripPrefix("/assets/", assets))
+	mux.Handle("/api/switch", s.ReceiveRequest())
+	mux.Handle("/api/status", s.ShowStatus(&s.devices))
+	mux.Handle("/dashboard/{dashboard}", s.ShowDashboard(webRoot))
+	mux.Handle("/devices/new-devices", s.ShowUnknownDevices(webRoot))
+	mux.Handle("/devices/new-devices/save", s.SaveUnknownDevice())
+	mux.Handle("/devices/edit", s.EditDevices(webRoot))
+	mux.Handle("/devices", s.EditDevices(webRoot))
+	mux.Handle("/devices/edit/save", s.SaveDeviceEdits())
+	mux.Handle("/rules/add-single-use", s.AddSingleUseRule(webRoot))
+	mux.Handle("/rules/edit", s.EditRules(webRoot))
+	mux.Handle("/api/rules", s.SaveRules())
+	mux.Handle("/api/rules/single-use/{id}", s.DeleteSingleUseRule())
+	mux.Handle("/api/sensor-history/{device}/{sensor}", s.LoadSensorHistory(s.historyDB))
+	mux.Handle("/sensor-history", s.ShowSensorHistory(webRoot))
+	mux.Handle("/", s.ShowDashboard(webRoot))
+
+	return mux
 }
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
