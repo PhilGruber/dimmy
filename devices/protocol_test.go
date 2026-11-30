@@ -242,3 +242,83 @@ func TestNonLightGroupStatusRetainsValue(t *testing.T) {
 	require.Equal(t, float64(1), fields["value"])
 	require.NotContains(t, fields, "brightness")
 }
+
+func TestZLightDimToOff(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		min        int
+		transition bool
+		duration   int
+	}{
+		{name: "software", duration: 2},
+		{name: "configured minimum", min: 2},
+		{name: "native instant", transition: true},
+		{name: "native fade", transition: true, duration: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			light := NewZLight(core.DeviceConfig{
+				Topic: "zigbee/light", Protocol: "zigbee",
+				Options: &core.ConfigOptions{Min: &tc.min, Transition: &tc.transition},
+			})
+			client := &recordingClient{}
+			handler := light.GetMessageHandler(nil, light)
+			handler(client, &mockMessage{payload: []byte(`{"state":"ON","brightness":2}`)})
+			require.Positive(t, light.GetCurrent())
+
+			light.ProcessRequest(core.SwitchRequest{Value: "0", Duration: tc.duration})
+			for range 1 + tc.duration*1000/core.CycleLength {
+				if _, changed := light.UpdateValue(); changed {
+					light.PublishValue(client)
+				}
+			}
+
+			require.Zero(t, light.GetCurrent())
+			require.NotEmpty(t, client.messages)
+			want := map[string]any{"state": "OFF"}
+			if tc.transition && tc.duration > 0 {
+				want["transition"] = float64(tc.duration)
+			}
+			last := len(client.messages) - 1
+			require.Equal(t, "zigbee/light/set", client.topics[last])
+			require.Equal(t, want, client.messages[last])
+			for _, message := range client.messages[:last] {
+				require.Equal(t, "ON", message["state"])
+				require.Positive(t, message["brightness"])
+			}
+		})
+	}
+}
+
+func TestZLightCanRetryOffWithoutDimmingUp(t *testing.T) {
+	light := NewZLight(core.DeviceConfig{Topic: "zigbee/light", Protocol: "zigbee"})
+	client := &recordingClient{}
+	handler := light.GetMessageHandler(nil, light)
+	reportOn := func() {
+		handler(client, &mockMessage{payload: []byte(`{"state":"ON","brightness":2}`)})
+	}
+	requestOff := func(force bool) {
+		t.Helper()
+		light.ProcessRequest(core.SwitchRequest{Value: "0", Force: force})
+		for range 2 {
+			if _, changed := light.UpdateValue(); changed {
+				light.PublishValue(client)
+			}
+		}
+	}
+
+	reportOn()
+	requestOff(false)
+	require.Len(t, client.messages, 1)
+
+	// Dimmy's local level is already zero, so a manual retry must send again.
+	requestOff(true)
+	require.Len(t, client.messages, 2)
+
+	// The light can also report that it is still on at the same low level.
+	reportOn()
+	requestOff(false)
+	require.Len(t, client.messages, 3)
+	for _, message := range client.messages {
+		require.Equal(t, map[string]any{"state": "OFF"}, message)
+	}
+}

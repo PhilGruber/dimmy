@@ -104,13 +104,13 @@ func (d *Dimmable) ProcessRequest(request core.SwitchRequest) {
 		return
 	}
 
-	diff := int(math.Abs(d.GetCurrent() - value))
+	diff := math.Abs(d.GetCurrent() - value)
 	var step float64
 	cycles := request.Duration * 1000 / core.CycleLength
 	if request.Duration == 0 {
-		step = float64(diff)
+		step = diff
 	} else {
-		step = float64(diff) / float64(cycles)
+		step = diff / float64(cycles)
 	}
 	d.setStep(step)
 }
