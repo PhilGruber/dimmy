@@ -1,5 +1,5 @@
 {{ define "device-form" }}
-<link rel="stylesheet" href="/assets/device-form.css?v=3">
+<link rel="stylesheet" href="/assets/device-form.css?v=4">
         <dialog id="save-device-modal" class="save-modal">
             <form id="save-device-form" method="dialog" class="save-modal-form">
                 <h2>Save device</h2>
@@ -39,6 +39,35 @@
                 </div>
                 <small id="device-bounds-help" hidden>Minimum and maximum are raw device levels for dimmable devices. Leave blank to use defaults.</small>
 
+                <fieldset id="generic-fields" hidden disabled>
+                    <legend>Device fields</legend>
+                    <div id="generic-field-list"></div>
+                    <button id="add-generic-field" type="button" class="secondary-btn">Add field</button>
+                    <datalist id="field-icons">
+                        {{ range .Icons }}<option value="{{ .Value }}"></option>{{ end }}
+                    </datalist>
+                    <template id="generic-field-template">
+                        <fieldset class="generic-field">
+                            <legend>Field</legend>
+                            <label>Name<input data-field="name" type="text" required></label>
+                            <label>Type
+                                <select data-field="type" required>
+                                    <option value="sensor">Sensor</option>
+                                    <optgroup label="Control">
+                                        <option value="control:bool">On/off</option>
+                                        <option value="control:scale">Scale</option>
+                                        <option value="control:dimmable">Dimmable</option>
+                                        <option value="control:list">List</option>
+                                        <option value="control:colour">Colour</option>
+                                    </optgroup>
+                                </select>
+                            </label>
+                            <label>Icon<input data-field="icon" type="text" list="field-icons" placeholder="Emoji or image filename"></label>
+                            <label class="device-checkbox"><input data-field="hidden" type="checkbox"> Hidden</label>
+                            <button data-action="remove" type="button" class="secondary-btn">Remove field</button>
+                        </fieldset>
+                    </template>
+                </fieldset>
                 <section id="group-members" hidden>
                     <h3>Group devices</h3>
                     <p>After adding the first device, only devices of the same type can be added.</p>

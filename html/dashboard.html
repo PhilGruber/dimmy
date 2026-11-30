@@ -55,6 +55,7 @@
 
                     {{ if .HasControls }}
                         {{ range .GetControls }}
+                            {{ if .Hidden }}{{ continue }}{{ end }}
                             <div class="panel panel-{{ .GetType }} panel-controls buttons">
                             {{ if eq .GetType "scale" }}
                                 <span class="left emoji">{{ .GetIconHtml }}</span>

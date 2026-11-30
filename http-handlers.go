@@ -312,6 +312,22 @@ func (s *Server) SaveDeviceEdits() http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if r.PostForm.Has("fields") {
+			if deviceType != "device" && deviceType != "sensor" {
+				http.Error(w, "fields are only supported on generic devices", http.StatusBadRequest)
+				return
+			}
+			var genericFields []core.DeviceFieldEdit
+			if err := json.Unmarshal([]byte(r.PostForm.Get("fields")), &genericFields); err != nil || genericFields == nil {
+				http.Error(w, "invalid device fields", http.StatusBadRequest)
+				return
+			}
+			if err := core.ValidateDeviceFieldEdits(genericFields, original.Options); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			fields.GenericFields = &genericFields
+		}
 		if deviceType == "group" {
 			members := make([]string, 0)
 			if original.Options != nil && original.Options.Devices != nil {

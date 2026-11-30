@@ -39,3 +39,8 @@
 #group-members li { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; }
 #group-members select { width: 100%; margin: 8px 0; }
 #group-members button { cursor: pointer; padding: 6px 10px; border: 1px solid #b9d1d9; border-radius: 7px; }
+
+#generic-fields, .generic-field { min-width: 0; border: 1px solid #b9d1d9; border-radius: 7px; }
+.generic-field { display: grid; gap: 8px; margin-bottom: 10px; }
+.generic-field label:not(.device-checkbox) { display: grid; gap: 4px; }
+#generic-fields button { justify-self: start; padding: 6px 10px; border: 1px solid #b9d1d9; border-radius: 7px; cursor: pointer; }
