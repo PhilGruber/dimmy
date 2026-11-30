@@ -84,6 +84,9 @@ for name in "${CONFIGS[@]}"; do
 done
 
 CONFIG="$ROOT/etc/dimmy"
+SESSION_KEY="$CONFIG/dimmyd.conf.yaml.session-key"
+printf 'existing session key' > "$SESSION_KEY"
+chmod 600 "$SESSION_KEY"
 DATABASE="$ROOT/var/lib/dimmy"
 printf '#!/bin/sh\necho custom script\n' > "$DATABASE/scripts/custom.sh"
 printf 'custom configuration\n' > "$CONFIG/dimmyd.conf.yaml"
@@ -128,12 +131,15 @@ PATH="$TEST_DIR/bin:$PATH" sh "$TEST_DIR/postrm" remove
 grep -Fxq 'deb-systemd-invoke stop dimmyd.service' "$SERVICE_LOG"
 cmp "$CONFIG/dimmyd.conf.yaml" "$TEST_DIR/expected-config/dimmyd.conf.yaml"
 
+[[ -f "$SESSION_KEY" ]]
+
 # Purge removes generated config; scripts/history remain recoverable.
 PATH="$TEST_DIR/bin:$PATH" sh "$TEST_DIR/postrm" purge
 for name in "${CONFIGS[@]}"; do [[ ! -e "$CONFIG/$name" && ! -L "$CONFIG/$name" ]]; done
 cmp "$DATABASE/scripts/custom.sh" "$TEST_DIR/expected-database/scripts/custom.sh"
 cmp "$DATABASE/dimmy.db" "$TEST_DIR/expected-database/dimmy.db"
 grep -Fxq 'deb-systemd-helper purge dimmyd.service' "$SERVICE_LOG"
+[[ ! -e "$SESSION_KEY" ]]
 
 # Exercise the SysV path as well.
 rmdir "$ROOT/run/systemd/system"

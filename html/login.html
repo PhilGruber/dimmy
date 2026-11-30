@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign in to Dimmy</title>
+    <style>
+        :root { color-scheme: light dark; }
+        body { font: 1rem system-ui, sans-serif; margin: 2rem 1rem; }
+        main { max-width: 24rem; margin: 10vh auto 0; }
+        form { display: grid; gap: 0.75rem; }
+        input, button { font: inherit; padding: 0.65rem; }
+        button { justify-self: start; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Sign in to Dimmy</h1>
+        {{if .IncorrectPassword}}<p role="alert">Incorrect password.</p>{{end}}
+        <form action="/login" method="post">
+            <input type="hidden" name="next" value="{{.Next}}">
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+            <button type="submit">Sign in</button>
+        </form>
+    </main>
+</body>
+</html>

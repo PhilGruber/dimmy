@@ -9,7 +9,8 @@ case "${1:-}" in
         deb-systemd-helper unmask dimmyd.service >/dev/null || true
         update-rc.d dimmyd remove >/dev/null || true
         # Scripts and database/history are user data and survive purge.
-        rm -f /etc/dimmy/dimmyd.conf.yaml /etc/dimmy/rules.conf.yaml /etc/dimmy/dimmy.conf
+        rm -f /etc/dimmy/dimmyd.conf.yaml /etc/dimmy/dimmyd.conf.yaml.session-key \
+            /etc/dimmy/rules.conf.yaml /etc/dimmy/dimmy.conf
         rmdir /etc/dimmy 2>/dev/null || true
         ;;
 esac

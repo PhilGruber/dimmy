@@ -12,24 +12,21 @@ import (
 
 func LoadConfig() (*ServerConfig, error) {
 
-	var filename string
-	var rulesFile string
-	if _, err := os.Stat("/etc/dimmy/dimmyd.conf.yaml"); err == nil {
-		filename = "/etc/dimmy/dimmyd.conf.yaml"
-		rulesFile = "/etc/dimmy/rules.conf.yaml"
-	} else if _, err := os.Stat("dimmyd.conf.yaml"); err == nil {
+	filename := "/etc/dimmy/dimmyd.conf.yaml"
+	rulesFile := "/etc/dimmy/rules.conf.yaml"
+	configYaml, err := os.ReadFile(filename)
+	if errors.Is(err, os.ErrNotExist) {
 		filename = "dimmyd.conf.yaml"
 		rulesFile = "rules.conf.yaml"
-	} else {
-		return nil, errors.New("could not find config file /etc/dimmy/dimmyd.conf.yaml")
+		configYaml, err = os.ReadFile(filename)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read daemon config: %w", err)
 	}
 
 	log.Println("Loading config file " + filename)
-
 	var config ServerConfig
-	configYaml, _ := os.ReadFile(filename)
-	err := yaml.Unmarshal(configYaml, &config)
-	if err != nil {
+	if err := yaml.Unmarshal(configYaml, &config); err != nil {
 		log.Fatal(err)
 	}
 

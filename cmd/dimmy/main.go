@@ -25,24 +25,25 @@ type listRequest struct {
 	Battery     *int    `json:"Battery"`
 }
 
-func loadClientConfig() (*string, *int) {
+func loadClientConfig() (*string, *int, string) {
 	var filename string
 
 	var port = 8080
 	var host = "localhost"
+	var password string
 
 	if _, err := os.Stat("/etc/dimmy/dimmy.conf"); err == nil {
 		filename = "/etc/dimmy/dimmy.conf"
 	} else if _, err2 := os.Stat("dimmy.conf"); err2 == nil {
 		filename = "dimmy.conf"
 	} else {
-		return &host, &port
+		return &host, &port, password
 	}
 
 	file, err := os.Open(filename)
 
 	if err != nil {
-		return &host, &port
+		return &host, &port, password
 	}
 	defer func(file *os.File) {
 		err := file.Close()
@@ -55,8 +56,12 @@ func loadClientConfig() (*string, *int) {
 	var line string
 	for {
 		line, err = reader.ReadString('\n')
-		if err != nil {
+		if len(line) == 0 {
 			break
+		}
+		entry := strings.TrimRight(strings.TrimLeft(line, " \t"), "\r\n")
+		if value, ok := strings.CutPrefix(entry, "password="); ok {
+			password = value
 		}
 		line = strings.TrimSpace(line)
 
@@ -69,13 +74,23 @@ func loadClientConfig() (*string, *int) {
 				port, _ = strconv.Atoi(kv[1])
 			}
 		}
+		if err != nil {
+			break
+		}
 	}
-	return &host, &port
+	return &host, &port, password
 }
 
 func main() {
 
-	host, port := loadClientConfig()
+	host, port, password := loadClientConfig()
+	if value, ok := os.LookupEnv("DIMMY_PASSWORD"); ok {
+		password = value
+	}
+	flag.Func("password", "Dimmy user password (overrides DIMMY_PASSWORD and dimmy.conf)", func(value string) error {
+		password = value
+		return nil
+	})
 	host = flag.String("host", *host, "hostname to connect to")
 	port = flag.Int("port", *port, "port to connect to")
 
@@ -96,7 +111,11 @@ func main() {
 
 	if *list {
 		fmt.Println("Getting device list from " + url)
-		response, err := http.Get(url + "status")
+		request, err := http.NewRequest(http.MethodGet, url+"status", nil)
+		if err != nil {
+			log.Fatal(err)
+		}
+		response, err := sendRequest(request, password)
 		if err != nil {
 			log.Println("Error: " + err.Error())
 			os.Exit(1)
@@ -138,8 +157,29 @@ func main() {
 	}
 	jsonRequest, _ := json.Marshal(request)
 
-	_, err := http.Post(url+"switch", "application/json", bytes.NewBuffer(jsonRequest))
+	httpRequest, err := http.NewRequest(http.MethodPost, url+"switch", bytes.NewBuffer(jsonRequest))
+	if err != nil {
+		log.Fatal(err)
+	}
+	httpRequest.Header.Set("Content-Type", "application/json")
+	response, err := sendRequest(httpRequest, password)
 	if err != nil {
 		log.Fatal("Error: " + err.Error())
 	}
+	response.Body.Close()
+}
+
+func sendRequest(request *http.Request, password string) (*http.Response, error) {
+	if password != "" {
+		request.SetBasicAuth("dimmy", password)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusUnauthorized {
+		response.Body.Close()
+		return nil, fmt.Errorf("Dimmy password missing or incorrect")
+	}
+	return response, nil
 }
