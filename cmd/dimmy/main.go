@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -24,59 +25,74 @@ type listRequest struct {
 	Battery     *int    `json:"Battery"`
 }
 
-type clientConfig struct {
-	host     string
-	port     int
-	password string
-}
+func loadClientConfig() (*string, *int, string) {
+	var filename string
 
-func loadClientConfig() clientConfig {
-	config := clientConfig{host: "localhost", port: 8080}
-	filename := "/etc/dimmy/dimmy.conf"
-	if _, err := os.Stat(filename); err != nil {
+	var port = 8080
+	var host = "localhost"
+	var password string
+
+	if _, err := os.Stat("/etc/dimmy/dimmy.conf"); err == nil {
+		filename = "/etc/dimmy/dimmy.conf"
+	} else if _, err2 := os.Stat("dimmy.conf"); err2 == nil {
 		filename = "dimmy.conf"
+	} else {
+		return &host, &port, password
 	}
 
 	file, err := os.Open(filename)
-	if err != nil {
-		return config
-	}
-	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		key, value, ok := strings.Cut(strings.TrimLeft(scanner.Text(), " \t"), "=")
-		if !ok {
-			continue
+	if err != nil {
+		return &host, &port, password
+	}
+	defer func(file *os.File) {
+		err := file.Close()
+		if err != nil {
+			log.Println("Error: " + err.Error())
 		}
-		switch key {
-		case "host":
-			config.host = strings.TrimSpace(value)
-		case "port":
-			config.port, _ = strconv.Atoi(strings.TrimSpace(value))
-		case "password":
-			config.password = value
+	}(file)
+
+	reader := bufio.NewReader(file)
+	var line string
+	for {
+		line, err = reader.ReadString('\n')
+		if len(line) == 0 {
+			break
+		}
+		entry := strings.TrimRight(strings.TrimLeft(line, " \t"), "\r\n")
+		if value, ok := strings.CutPrefix(entry, "password="); ok {
+			password = value
+		}
+		line = strings.TrimSpace(line)
+
+		if strings.Contains(line, "=") {
+			kv := strings.Split(line, "=")
+			if kv[0] == "host" {
+				host = kv[1]
+			}
+			if kv[0] == "port" {
+				port, _ = strconv.Atoi(kv[1])
+			}
+		}
+		if err != nil {
+			break
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		log.Fatalf("Could not read %s: %v", filename, err)
-	}
-	return config
+	return &host, &port, password
 }
 
 func main() {
-	config := loadClientConfig()
-	password := config.password
+
+	host, port, password := loadClientConfig()
 	if value, ok := os.LookupEnv("DIMMY_PASSWORD"); ok {
 		password = value
 	}
-
-	host := flag.String("host", config.host, "hostname to connect to")
-	port := flag.Int("port", config.port, "port to connect to")
 	flag.Func("password", "Dimmy user password (overrides DIMMY_PASSWORD and dimmy.conf)", func(value string) error {
 		password = value
 		return nil
 	})
+	host = flag.String("host", *host, "hostname to connect to")
+	port = flag.Int("port", *port, "port to connect to")
 
 	key := flag.String("key", "", "Key to set on device")
 	value := flag.String("value", "100", "Value to send to device")
@@ -88,51 +104,35 @@ func main() {
 
 	if *version {
 		fmt.Printf("dimmy client version %s\n", AppVersion)
-		return
+		os.Exit(0)
 	}
 
-	baseURL := fmt.Sprintf("http://%s:%d/api/", *host, *port)
-	var request *http.Request
-	var err error
-	if *list {
-		fmt.Println("Getting device list from " + baseURL)
-		request, err = http.NewRequest(http.MethodGet, baseURL+"status", nil)
-	} else {
-		command := core.SwitchRequest{
-			Device:   *device,
-			Key:      *key,
-			Value:    *value,
-			Duration: *duration,
-		}
-		jsonRequest, _ := json.Marshal(command)
-		request, err = http.NewRequest(http.MethodPost, baseURL+"switch", bytes.NewReader(jsonRequest))
-	}
-	if err != nil {
-		log.Fatal(err)
-	}
-	if !*list {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	if password != "" {
-		request.SetBasicAuth("dimmy", password)
-	}
-
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusUnauthorized {
-		log.Fatal("Dimmy password missing or incorrect")
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		log.Fatalf("Dimmy request failed: %s", response.Status)
-	}
+	url := fmt.Sprintf("http://%s:%d/api/", *host, *port)
 
 	if *list {
-		var devices map[string]listRequest
-		if err := json.NewDecoder(response.Body).Decode(&devices); err != nil {
+		fmt.Println("Getting device list from " + url)
+		request, err := http.NewRequest(http.MethodGet, url+"status", nil)
+		if err != nil {
 			log.Fatal(err)
+		}
+		response, err := sendRequest(request, password)
+		if err != nil {
+			log.Println("Error: " + err.Error())
+			os.Exit(1)
+		}
+		defer func(Body io.ReadCloser) {
+			err := Body.Close()
+			if err != nil {
+				log.Println("Error: " + err.Error())
+			}
+		}(response.Body)
+
+		body, err := io.ReadAll(response.Body)
+
+		var devices map[string]listRequest
+		err = json.Unmarshal(body, &devices)
+		if err != nil {
+			log.Fatal("Error: " + err.Error())
 		}
 		for name, device := range devices {
 			fmt.Printf("[%-12s] %-30s %5.1f", device.Type, name, device.Value)
@@ -146,5 +146,40 @@ func main() {
 			}
 			fmt.Println()
 		}
+		os.Exit(0)
 	}
+
+	request := core.SwitchRequest{
+		Device:   *device,
+		Key:      *key,
+		Value:    *value,
+		Duration: *duration,
+	}
+	jsonRequest, _ := json.Marshal(request)
+
+	httpRequest, err := http.NewRequest(http.MethodPost, url+"switch", bytes.NewBuffer(jsonRequest))
+	if err != nil {
+		log.Fatal(err)
+	}
+	httpRequest.Header.Set("Content-Type", "application/json")
+	response, err := sendRequest(httpRequest, password)
+	if err != nil {
+		log.Fatal("Error: " + err.Error())
+	}
+	response.Body.Close()
+}
+
+func sendRequest(request *http.Request, password string) (*http.Response, error) {
+	if password != "" {
+		request.SetBasicAuth("dimmy", password)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusUnauthorized {
+		response.Body.Close()
+		return nil, fmt.Errorf("Dimmy password missing or incorrect")
+	}
+	return response, nil
 }

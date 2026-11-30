@@ -52,7 +52,8 @@ func main() {
 
 	config, err := core.LoadConfig()
 	if err != nil {
-		log.Fatal(err)
+		log.Println(err.Error())
+		return
 	}
 
 	historyDB, err := core.OpenHistoryDatabase(config.DatabasePath)

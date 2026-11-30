@@ -27,7 +27,7 @@ func LoadConfig() (*ServerConfig, error) {
 	log.Println("Loading config file " + filename)
 	var config ServerConfig
 	if err := yaml.Unmarshal(configYaml, &config); err != nil {
-		return nil, fmt.Errorf("decode daemon config: %w", err)
+		log.Fatal(err)
 	}
 
 	if _, err := os.Stat(rulesFile); err == nil {
