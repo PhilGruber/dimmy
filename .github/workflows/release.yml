@@ -1,0 +1,177 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Release Type
+        type: choice
+        default: minor
+        options: [patch, minor, major]
+
+permissions:
+  contents: read
+
+env:
+  APP_NAME: ${{ github.event.repository.name }}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Determine version from release tags
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          tags = subprocess.check_output(
+              ['git', 'tag', '--merged', 'HEAD'], text=True).splitlines()
+          versions = [(tuple(map(int, tag[1:].split('.'))), tag)
+                      for tag in tags if re.fullmatch(r'v\d+\.\d+\.\d+', tag)]
+          if not versions:
+              raise SystemExit('No vMAJOR.MINOR.PATCH tag found on main')
+          version, previous = max(versions)
+          parts = list(version)
+          index = {'major': 0, 'minor': 1, 'patch': 2}[os.environ['BUMP']]
+          parts[index] += 1
+          parts[index + 1:] = [0] * (2 - index)
+          commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('version=' + '.'.join(map(str, parts)) + '\n')
+              output.write(f'previous={previous}\ncommit={commit}\n')
+          PY
+
+  packages:
+    needs: prepare
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, goarch: amd64 }
+          - { arch: arm64, goarch: arm64 }
+          - { arch: armhf, goarch: arm, goarm: '7' }
+          - { arch: i386, goarch: '386' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: release-${{ runner.os }}-${{ matrix.goarch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            release-${{ runner.os }}-${{ matrix.goarch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            release-${{ runner.os }}-${{ matrix.goarch }}-
+      - name: Build Debian package
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          make deb VERSION="$VERSION" ARCH="$ARCH"
+          mkdir -p packages
+          mv "deb/${APP_NAME}.deb" "packages/${APP_NAME}_${VERSION}_${ARCH}.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: packages/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [prepare, packages]
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
+      PREVIOUS_TAG: ${{ needs.prepare.outputs.previous }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: packages
+          merge-multiple: true
+      - name: Update README and push release commit and tag
+        run: |
+          git fetch origin main
+          if git rev-parse --verify "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            # Allow retrying a failed publish job after the atomic push succeeded.
+            test "$(git rev-parse "v$VERSION^")" = "$SOURCE_COMMIT"
+            git checkout --detach "v$VERSION"
+          else
+            test "$(git rev-parse origin/main)" = "$SOURCE_COMMIT" || {
+              echo 'main changed during the build; start a new release run.' >&2
+              exit 1
+            }
+            python3 - <<'PYTHON'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path('README.md')
+          text = path.read_text()
+          version = os.environ['VERSION']
+          app = os.environ['APP_NAME']
+          text = re.sub(r'Version [0-9]+\.[0-9]+\.[0-9]+',
+                        lambda match: f'Version {version}', text)
+          text = re.sub(re.escape(app) + r'_[0-9]+\.[0-9]+\.[0-9]+_',
+                        lambda match: f'{app}_{version}_', text)
+          path.write_text(text)
+          PYTHON
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add README.md
+            git commit -m "Release version v$VERSION"
+            git tag "v$VERSION"
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          fi
+      - name: Create draft GitHub release and attach packages
+        run: |
+          if ! gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release create "v$VERSION" --verify-tag --draft --generate-notes \
+              --notes-start-tag "$PREVIOUS_TAG" --title "Release v$VERSION"
+          fi
+          gh release upload "v$VERSION" packages/*.deb --clobber
+      - name: Publish GitHub release
+        run: gh release edit "v$VERSION" --draft=false --latest
