@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"io"
@@ -546,4 +547,33 @@ func TestMqttReconnectRestoresSubscriptions(t *testing.T) {
 	require.Equal(t, 1, third.messages)
 	require.Equal(t, 2, first.polls)
 	require.Equal(t, 1, third.polls)
+}
+
+func TestMqttTLSOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml, broker string
+		tls                bool
+	}{
+		{"default", "mqtt_server: broker.example", "tcp://broker.example:1883", false},
+		{"TLS", "mqtt_server: broker.example\nmqtt_tls: true", "tls://broker.example:8883", true},
+		{"TLS custom port", "mqtt_server: broker.example\nmqtt_tls: true\nmqtt_port: 28883", "tls://broker.example:28883", true},
+		{"TCP custom port", "mqtt_server: broker.example\nmqtt_port: 21883", "tcp://broker.example:21883", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var config core.ServerConfig
+			require.NoError(t, yaml.Unmarshal([]byte(tc.yaml), &config))
+			server := &Server{config: &config}
+			options := server.mqttOptions(config.MqttServer, "test")
+			require.Len(t, options.Servers, 1)
+			require.Equal(t, tc.broker, options.Servers[0].String())
+			if tc.tls {
+				require.NotNil(t, options.TLSConfig)
+				require.Equal(t, "broker.example", options.TLSConfig.ServerName)
+				require.Equal(t, uint16(tls.VersionTLS12), options.TLSConfig.MinVersion)
+				require.False(t, options.TLSConfig.InsecureSkipVerify)
+			} else {
+				require.Nil(t, options.TLSConfig)
+			}
+		})
+	}
 }

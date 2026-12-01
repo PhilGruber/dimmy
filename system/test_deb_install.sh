@@ -4,7 +4,7 @@ set -euo pipefail
 trap 'echo "Debian install test failed at line $LINENO" >&2' ERR
 
 REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-TEST_DIR=$(mktemp -d /tmp/dimmy-deb-test.XXXXXXXX)
+TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/dimmy-deb-test.XXXXXXXX")
 trap 'rm -rf -- "$TEST_DIR"' EXIT
 BUILD="$TEST_DIR/build"
 ROOT="$TEST_DIR/root"
@@ -52,6 +52,13 @@ for name in chown; do
     printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/bin/$name"
     chmod 755 "$TEST_DIR/bin/$name"
 done
+cat > "$TEST_DIR/bin/runuser" <<'STUB'
+#!/bin/sh
+[ "$1" = -u ] && [ "$2" = dimmy ] && [ "$3" = -- ] || exit 1
+shift 3
+exec "$@"
+STUB
+chmod 755 "$TEST_DIR/bin/runuser"
 printf '#!/bin/sh\nif [ "$1" = passwd ]; then\n    echo "dimmy:x:999:999::%s:/usr/sbin/nologin"\nfi\n' "$ROOT/var/lib/dimmy" > "$TEST_DIR/bin/getent"
 chmod 755 "$TEST_DIR/bin/getent"
 
@@ -81,6 +88,7 @@ grep -Fxq 'deb-systemd-helper enable dimmyd.service' "$SERVICE_LOG"
 [[ -d "$ROOT/var/lib/dimmy/scripts" ]]
 for name in "${CONFIGS[@]}"; do
     cmp "$ROOT/etc/dimmy/$name" "$REPO/$name.example"
+    [[ $(stat -c '%a' "$ROOT/etc/dimmy/$name") = 600 ]]
 done
 
 CONFIG="$ROOT/etc/dimmy"
@@ -91,6 +99,7 @@ DATABASE="$ROOT/var/lib/dimmy"
 printf '#!/bin/sh\necho custom script\n' > "$DATABASE/scripts/custom.sh"
 printf 'custom configuration\n' > "$CONFIG/dimmyd.conf.yaml"
 : > "$CONFIG/rules.conf.yaml"
+chmod 644 "$CONFIG/dimmyd.conf.yaml" "$CONFIG/rules.conf.yaml"
 rm "$CONFIG/dimmy.conf"
 ln -s missing-local-config "$CONFIG/dimmy.conf"
 # Local examples from older packages must also survive postinst.
@@ -108,6 +117,8 @@ for iteration in 1 2; do
     for name in dimmyd.conf.yaml rules.conf.yaml dimmy.conf.example; do
         cmp "$CONFIG/$name" "$TEST_DIR/expected-config/$name"
     done
+    [[ $(stat -c '%a' "$CONFIG/dimmyd.conf.yaml") = 600 ]]
+    [[ $(stat -c '%a' "$CONFIG/rules.conf.yaml") = 600 ]]
     for name in dimmy.db dimmy.db-wal dimmy.db-shm; do
         cmp "$DATABASE/$name" "$TEST_DIR/expected-database/$name"
     done

@@ -1,5 +1,9 @@
 
 mqtt_server: localhost
+# Enable MQTT over TLS with verification against the system trust store.
+# mqtt_tls: true
+# Defaults to 1883 for TCP and 8883 for TLS.
+# mqtt_port: 8883
 # Optional broker credentials; omit for anonymous connections.
 # mqtt_username: "dimmy"
 # mqtt_password: "your-password"

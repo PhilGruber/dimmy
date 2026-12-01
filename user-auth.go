@@ -72,6 +72,7 @@ func validateSessionKey(key []byte) ([]byte, error) {
 type userAuth struct {
 	passwordHash [sha256.Size]byte
 	sessionToken string
+	attempts     *authAttempts
 }
 
 func requireUserPassword(next http.Handler, password, configFile string) (http.Handler, error) {
@@ -83,7 +84,7 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 		return nil, fmt.Errorf("load browser session key: %w", err)
 	}
 
-	auth := userAuth{passwordHash: sha256.Sum256([]byte(password))}
+	auth := userAuth{passwordHash: sha256.Sum256([]byte(password)), attempts: &authAttempts{}}
 	mac := hmac.New(sha256.New, key)
 	mac.Write(auth.passwordHash[:])
 	auth.sessionToken = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
@@ -108,8 +109,14 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 		}
 
 		if isAPI {
-			username, password, ok := r.BasicAuth()
-			if ok && username == "dimmy" && auth.matchesPassword(password) {
+			valid, retry := auth.attempts.verify(r.RemoteAddr, time.Now(), func() bool {
+				username, password, ok := r.BasicAuth()
+				return ok && username == "dimmy" && auth.matchesPassword(password)
+			})
+			if rejectThrottledAuth(w, retry) {
+				return
+			}
+			if valid {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -150,12 +157,19 @@ func (a userAuth) login(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 	case http.MethodPost:
-		if err := r.ParseForm(); err != nil {
+		formErr := r.ParseForm()
+		valid, retry := a.attempts.verify(r.RemoteAddr, time.Now(), func() bool {
+			return formErr == nil && a.matchesPassword(r.PostForm.Get("password"))
+		})
+		if rejectThrottledAuth(w, retry) {
+			return
+		}
+		if formErr != nil {
 			http.Error(w, "Could not read login form", http.StatusBadRequest)
 			return
 		}
 		next = loginDestination(r.PostForm.Get("next"))
-		if a.matchesPassword(r.PostForm.Get("password")) {
+		if valid {
 			a.remember(w, r)
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
