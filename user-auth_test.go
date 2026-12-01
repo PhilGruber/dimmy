@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -91,6 +95,27 @@ func TestUserPasswordProtection(t *testing.T) {
 
 	handler = withPassword("")
 	require.Equal(t, http.StatusOK, send(http.MethodGet, "/api/status", nil, nil).Code)
+}
+
+func TestUserPasswordAcceptsExistingSession(t *testing.T) {
+	const password = "test password"
+	filename := filepath.Join(t.TempDir(), "config")
+	key := bytes.Repeat([]byte{0x42}, sha256.Size)
+	require.NoError(t, os.WriteFile(filename+".session-key", key, 0o600))
+	oldDigest := sha256.Sum256([]byte(password))
+	mac := hmac.New(sha256.New, key)
+	mac.Write(oldDigest[:])
+	oldCookie := &http.Cookie{Name: sessionCookieName, Value: base64.RawURLEncoding.EncodeToString(mac.Sum(nil))}
+
+	handler, err := requireUserPassword(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}), password, filename)
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	request.AddCookie(oldCookie)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	require.Equal(t, http.StatusNoContent, response.Code)
 }
 
 func TestUserPasswordAPIRequests(t *testing.T) {

@@ -17,12 +17,20 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/argon2"
 )
 
 const (
 	loginPath         = "/login"
 	sessionCookieName = "dimmy_session"
 	sessionCookieAge  = 400 * 24 * time.Hour
+
+	passwordSaltSize    = 16
+	passwordHashSize    = 32
+	passwordMemoryKiB   = 19 * 1024
+	passwordIterations  = 2
+	passwordParallelism = 1
 )
 
 //go:embed html/login.html
@@ -70,7 +78,8 @@ func validateSessionKey(key []byte) ([]byte, error) {
 }
 
 type userAuth struct {
-	passwordHash [sha256.Size]byte
+	passwordSalt [passwordSaltSize]byte
+	passwordHash []byte
 	sessionToken string
 	attempts     *authAttempts
 }
@@ -84,9 +93,14 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 		return nil, fmt.Errorf("load browser session key: %w", err)
 	}
 
-	auth := userAuth{passwordHash: sha256.Sum256([]byte(password)), attempts: &authAttempts{}}
+	auth := userAuth{attempts: &authAttempts{}}
+	rand.Read(auth.passwordSalt[:])
+	auth.passwordHash = hashPassword(password, auth.passwordSalt[:])
+
+	// Keep cookies issued by older versions valid across a daemon upgrade.
+	sessionDigest := sha256.Sum256([]byte(password))
 	mac := hmac.New(sha256.New, key)
-	mac.Write(auth.passwordHash[:])
+	mac.Write(sessionDigest[:])
 	auth.sessionToken = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,9 +147,13 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 	}), nil
 }
 
+func hashPassword(password string, salt []byte) []byte {
+	return argon2.IDKey([]byte(password), salt, passwordIterations, passwordMemoryKiB, passwordParallelism, passwordHashSize)
+}
+
 func (a userAuth) matchesPassword(password string) bool {
-	hash := sha256.Sum256([]byte(password))
-	return subtle.ConstantTimeCompare(hash[:], a.passwordHash[:]) == 1
+	hash := hashPassword(password, a.passwordSalt[:])
+	return subtle.ConstantTimeCompare(hash, a.passwordHash) == 1
 }
 
 func (a userAuth) remember(w http.ResponseWriter, r *http.Request) {
