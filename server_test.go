@@ -577,3 +577,70 @@ func TestMqttTLSOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestDashboardGenericScaleControl(t *testing.T) {
+	const name = "Schlafzimmer-Rollo"
+	const topic = "zigbee/bedroom/blinds"
+	var config core.DeviceConfig
+	require.NoError(t, yaml.Unmarshal([]byte(`type: device
+topic: zigbee/bedroom/blinds
+name: Schlafzimmer-Rollo
+options:
+  sensors:
+  controls:
+    - name: position
+      type: scale
+    - name: tilt
+      type: scale
+      min: 5
+      max: 80
+`), &config))
+	device := dimmyDevices.NewDevice(config)
+	server := &Server{
+		devices:    map[string]dimmyDevices.DeviceInterface{name: device},
+		dashboards: map[string][]dimmyDevices.Panel{"default": {dimmyDevices.NewPanelFromDevice(device)}},
+		channel:    make(chan core.SwitchRequest, 1),
+	}
+
+	device.GetMessageHandler(nil, device)(nil, dashboardPositionReport{})
+	page := httptest.NewRecorder()
+	server.ShowDashboard("html")(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, page.Code)
+	require.Contains(t, page.Body.String(), `data-device="Schlafzimmer-Rollo" data-control="position"`)
+	require.Contains(t, page.Body.String(), `data-min="0" data-max="100"`)
+	require.Contains(t, page.Body.String(), `data-min="5" data-max="80"`)
+	require.Contains(t, page.Body.String(), `class="value left scale-value">--</span>`)
+
+	status := httptest.NewRecorder()
+	server.ShowStatus(&server.devices)(status, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	var readings map[string]struct{ Controls []core.Control }
+	require.NoError(t, json.Unmarshal(status.Body.Bytes(), &readings))
+	require.Equal(t, float64(42), readings[name].Controls[0].Value)
+
+	request := httptest.NewRequest(http.MethodPost, "/api/switch", strings.NewReader(`{"device":"Schlafzimmer-Rollo","key":"position","value":"52","duration":1}`))
+	response := httptest.NewRecorder()
+	server.ReceiveRequest()(response, request)
+	require.Equal(t, http.StatusOK, response.Code)
+	command := <-server.channel
+	require.Equal(t, name, command.Device)
+	device.ProcessRequest(command)
+	broker := &dashboardScaleBroker{}
+	device.PublishValue(broker)
+	require.Equal(t, topic+"/set", broker.topic)
+	require.JSONEq(t, `{"position":52}`, broker.payload)
+}
+
+type dashboardPositionReport struct{ mqtt.Message }
+
+func (dashboardPositionReport) Payload() []byte { return []byte(`{"position":42}`) }
+
+type dashboardScaleBroker struct {
+	mqtt.Client
+	topic, payload string
+}
+
+func (b *dashboardScaleBroker) Publish(topic string, _ byte, _ bool, payload any) mqtt.Token {
+	b.topic = topic
+	b.payload = string(payload.([]byte))
+	return subscriptionToken{}
+}

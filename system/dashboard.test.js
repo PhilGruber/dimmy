@@ -9,8 +9,21 @@ test('dashboard updates devices with punctuation in their names', () => {
         dataset: { device: 'remote/room:1', command },
         style: {},
     }));
+    const firstBlind = 'Schlafzimmer-Rollo';
+    const secondBlind = 'zigbee/bedroom:2 [blind]';
+    const scalePanels = [firstBlind, secondBlind].map((device, index) => {
+        const value = { textContent: '--' };
+        return {
+            dataset: { device, control: 'position', min: '0', max: index === 0 ? '100' : '80' },
+            querySelector(selector) {
+                assert.equal(selector, '.scale-value');
+                return value;
+            },
+        };
+    });
     const document = {
         querySelectorAll(selector) {
+            if (selector === '.panel-scale') return scalePanels;
             assert.equal(selector, '.ir-command');
             return irButtons;
         },
@@ -48,6 +61,8 @@ test('dashboard updates devices with punctuation in their names', () => {
             Type: 'sensor',
             Values: { temperature: { value: 21.4, LastChanged: new Date().toISOString(), History: [] } },
         },
+        [firstBlind]: { Type: 'sensor', Controls: [{ Name: 'position', Type: 'scale', Value: 0 }] },
+        [secondBlind]: { Type: 'sensor', Controls: [{ Name: 'position', Type: 'scale', Value: '75' }] },
         'plug/room:1': { Type: 'plug', value: 1 },
     };
     $.get = (url, data, callback) => { assert.equal(url, '/api/status'); callback(readings); };
@@ -78,4 +93,28 @@ test('dashboard updates devices with punctuation in their names', () => {
     assert.deepEqual(posts[0], {
         url: '/api/switch', data: { device: name, key: '', value: '+10', duration: 1 },
     });
+
+    assert.equal(String(scalePanels[0].querySelector('.scale-value').textContent), '0');
+    assert.equal(String(scalePanels[1].querySelector('.scale-value').textContent), '75');
+    const clickScale = (index, action) => context.switchScaleControl({
+        closest(selector) {
+            assert.equal(selector, '.panel-scale');
+            return scalePanels[index];
+        },
+    }, action);
+    clickScale(0, 'max');
+    clickScale(0, -10);
+    clickScale(1, 10);
+    clickScale(1, 'min');
+    assert.deepEqual(posts.slice(1).map(post => post.data), [
+        { device: firstBlind, key: 'position', value: '100', duration: 1 },
+        { device: firstBlind, key: 'position', value: '0', duration: 1 },
+        { device: secondBlind, key: 'position', value: '80', duration: 1 },
+        { device: secondBlind, key: 'position', value: '0', duration: 1 },
+    ]);
+    readings[secondBlind].Controls[0].Value = null;
+    refresh();
+    assert.equal(scalePanels[1].querySelector('.scale-value').textContent, '--');
+    clickScale(1, -10);
+    assert.equal(posts.length, 5);
 });
