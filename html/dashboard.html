@@ -9,7 +9,7 @@
         <link rel="icon" type="image/x-icon" href="/assets/favicon.ico" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <script src='/assets/jquery.js'></script>
-        <script src='/assets/dashboard.js'></script>
+        <script src='/assets/dashboard.js?v=2'></script>
     </head>
     <body>
         <div id="dashboard-container">
@@ -56,14 +56,16 @@
                     {{ if .HasControls }}
                         {{ range .GetControls }}
                             {{ if .Hidden }}{{ continue }}{{ end }}
-                            <div class="panel panel-{{ .GetType }} panel-controls buttons">
+                            <div class="panel panel-{{ .GetType }} panel-controls buttons"{{ if eq .GetType "scale" }}
+                                 data-device="{{ $deviceName }}" data-control="{{ .Name }}"
+                                 data-min="{{ with .Min }}{{ . }}{{ else }}0{{ end }}" data-max="{{ with .Max }}{{ . }}{{ else }}100{{ end }}"{{ end }}>
                             {{ if eq .GetType "scale" }}
                                 <span class="left emoji">{{ .GetIconHtml }}</span>
-                                <a class='left button' tabindex="-1" onClick="switchDevice('{{ .Name }}', '', 0);">off</a>
-                                <a class='left button' tabindex="-1" onClick="switchDevice('{{ .Name }}', '', parseInt($('#value_{{.Name}}').text()) - 10);">➖</a>
-                                <span class='value left' id='value_{{ .Name }}'></span>
-                                <a class='left button' tabindex="-1" onClick="switchDevice('{{ .Name }}', '', parseInt($('#value_{{.Name}}').text()) + 10);">➕</a>
-                                <a class='left button' tabindex="-1" onClick="switchDevice('{{ .Name }}', '', 100);">on</a>
+                                <a class='left button' tabindex="-1" onClick="switchScaleControl(this, 'min');">off</a>
+                                <a class='left button' tabindex="-1" onClick="switchScaleControl(this, -10);">➖</a>
+                                <span class="value left scale-value">--</span>
+                                <a class='left button' tabindex="-1" onClick="switchScaleControl(this, 10);">➕</a>
+                                <a class='left button' tabindex="-1" onClick="switchScaleControl(this, 'max');">on</a>
                                 <br />
                             {{ else if eq .GetType "bool" }}
                                 <span class="left emoji">{{ .GetIconHtml }}</span>

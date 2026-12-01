@@ -26,6 +26,7 @@ $(document).ready(function() {
     setInterval(function () {
         $.get('/api/status', null, function(data, status, jqXHR) {
             const now = new Date()
+            updateScaleControls(data);
             for (const name in data) {
 
                 if (data[name].Type === 'plug') {
@@ -98,6 +99,33 @@ $(document).ready(function() {
         addRule();
     });
 });
+
+function updateScaleControls(devices) {
+    for (const panel of document.querySelectorAll('.panel-scale')) {
+        const { device, control } = panel.dataset;
+        let value = devices[device]?.Controls?.find(field => field.Name === control)?.Value;
+        if (typeof value === 'string' && value.trim() !== '') {
+            value = Number(value);
+        }
+        panel.querySelector('.scale-value').textContent = Number.isFinite(value) ? value : '--';
+    }
+}
+
+function switchScaleControl(button, action) {
+    const panel = button.closest('.panel-scale');
+    const { device, control, min, max } = panel.dataset;
+    const lower = Number(min);
+    const upper = Number(max);
+    let target = action === 'min' ? lower : upper;
+    if (typeof action === 'number') {
+        const current = Number(panel.querySelector('.scale-value').textContent);
+        if (!Number.isFinite(current)) {
+            return;
+        }
+        target = Math.max(lower, Math.min(upper, Math.round(current) + action));
+    }
+    switchDevice(device, control, target);
+}
 
 function switchDevice(device, control, value) {
     const data = {
