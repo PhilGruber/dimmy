@@ -1,13 +1,16 @@
 package main
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -385,7 +388,21 @@ func (s *Server) getDevice(name string) (dimmyDevices.DeviceInterface, bool) {
 
 func (s *Server) mqttOptions(hostname string, clientId string) *mqtt.ClientOptions {
 	opts := mqtt.NewClientOptions()
-	opts.AddBroker(fmt.Sprintf("tcp://%s:1883", hostname))
+	host := strings.TrimSuffix(strings.TrimPrefix(hostname, "["), "]")
+	scheme, defaultPort := "tcp", 1883
+	if s.config.MqttTLS {
+		scheme, defaultPort = "tls", 8883
+		opts.SetTLSConfig(&tls.Config{
+			MinVersion: tls.VersionTLS12,
+			ServerName: host,
+		})
+	}
+	port := s.config.MqttPort
+	if port == 0 {
+		port = defaultPort
+	}
+	broker := url.URL{Scheme: scheme, Host: net.JoinHostPort(host, strconv.Itoa(port))}
+	opts.AddBroker(broker.String())
 	opts.SetClientID(clientId)
 	opts.SetUsername(s.config.MqttUsername)
 	opts.SetPassword(s.config.MqttPassword)

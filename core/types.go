@@ -145,6 +145,8 @@ type ServerConfig struct {
 	UserPassword  string         `yaml:"user_password,omitempty" json:"-"`
 	Port          int            `yaml:"port"`
 	MqttServer    string         `yaml:"mqtt_server"`
+	MqttPort      int            `yaml:"mqtt_port,omitempty"`
+	MqttTLS       bool           `yaml:"mqtt_tls,omitempty"`
 	MqttUsername  string         `yaml:"mqtt_username,omitempty"`
 	MqttPassword  string         `yaml:"mqtt_password,omitempty"`
 	WebRoot       string         `yaml:"webroot"`

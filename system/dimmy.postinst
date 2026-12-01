@@ -40,11 +40,18 @@ for CFG_FILE in "${CFG_FILES[@]}"; do
     # Preserve every existing entry, including empty files and dangling symlinks.
     # noclobber also protects against a file appearing after the existence check.
     if [ ! -e "${FULL_CFG_FILE}" ] && [ ! -L "${FULL_CFG_FILE}" ] && [ -f "${EXAMPLE_FILE}" ]; then
-        (set -o noclobber; cat "${EXAMPLE_FILE}" > "${FULL_CFG_FILE}")
+        (umask 077; set -o noclobber; cat "${EXAMPLE_FILE}" > "${FULL_CFG_FILE}")
     fi
 done
 
 chown -R dimmy:dimmy /etc/dimmy /var/lib/dimmy
+for CFG_FILE in "${CFG_FILES[@]}"; do
+    FULL_CFG_FILE="${CFG_DIR}/${CFG_FILE}"
+    if [[ ! -L "${FULL_CFG_FILE}" && -f "${FULL_CFG_FILE}" ]]; then
+        # The service can edit this directory. Drop root privileges before chmod.
+        runuser -u dimmy -- chmod 0600 -- "${FULL_CFG_FILE}"
+    fi
+done
 
 # Retain administrator enable/disable and policy-rc.d choices.
 deb-systemd-helper unmask dimmyd.service >/dev/null || true

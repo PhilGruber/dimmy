@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/PhilGruber/dimmy/core"
 	"github.com/stretchr/testify/require"
@@ -134,4 +136,88 @@ func TestLoginRedirectStaysOnDimmy(t *testing.T) {
 		require.Equal(t, "/", loginDestination(value))
 	}
 	require.Equal(t, "/dashboard/default?example=1", loginDestination("/dashboard/default?example=1"))
+}
+
+func TestPasswordRateLimit(t *testing.T) {
+	const password = "right password"
+	server := &Server{}
+	handler, err := requireUserPassword(server.routes("html"), password, filepath.Join(t.TempDir(), "config"))
+	require.NoError(t, err)
+	handler = newHTTPServer(":0", handler).Handler
+
+	login := func(remoteAddr, password string) *http.Request {
+		form := url.Values{"password": {password}}
+		r := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.RemoteAddr = remoteAddr
+		return r
+	}
+	api := func(remoteAddr, password string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+		if password != "" {
+			r.SetBasicAuth("dimmy", password)
+		}
+		r.RemoteAddr = remoteAddr
+		return r
+	}
+	send := func(r *http.Request) *httptest.ResponseRecorder {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, r)
+		return res
+	}
+
+	signedIn := send(login("192.0.2.1:1000", password))
+	require.Equal(t, http.StatusSeeOther, signedIn.Code)
+	cookie := signedIn.Result().Cookies()[0]
+
+	for i := range authFailureLimit {
+		r := login("192.0.2.1:1001", "wrong")
+		if i%3 == 0 {
+			r = api("192.0.2.1:1002", "wrong")
+		} else if i%3 == 1 {
+			r = api("192.0.2.1:1003", "")
+		}
+		require.Equal(t, http.StatusUnauthorized, send(r).Code)
+	}
+	for _, request := range []*http.Request{
+		login("192.0.2.1:1004", password),
+		api("192.0.2.1:1005", password),
+	} {
+		request.Header.Set("X-Forwarded-For", "192.0.2.2")
+		response := send(request)
+		require.Equal(t, http.StatusTooManyRequests, response.Code)
+		require.NotEmpty(t, response.Header().Get("Retry-After"))
+		require.Empty(t, response.Header().Get("WWW-Authenticate"))
+	}
+	require.Equal(t, http.StatusOK, send(api("192.0.2.2:1006", password)).Code)
+	request := api("192.0.2.1:1007", "")
+	request.AddCookie(cookie)
+	require.Equal(t, http.StatusOK, send(request).Code)
+}
+
+func TestAuthFailureWindow(t *testing.T) {
+	var attempts authAttempts
+	now := time.Now()
+	var workers sync.WaitGroup
+	checks := 0
+	for range authFailureLimit * 2 {
+		workers.Go(func() {
+			attempts.verify("[2001:db8::1]:1000", now, func() bool {
+				checks++
+				return false
+			})
+		})
+	}
+	workers.Wait()
+	require.Equal(t, authFailureLimit, checks)
+	accept := func() bool { return true }
+	allowed, retry := attempts.verify("[2001:db8::2]:2000", now.Add(time.Second), accept)
+	require.False(t, allowed)
+	require.Equal(t, authFailureWindow-time.Second, retry)
+	allowed, retry = attempts.verify("[2001:db8:0:1::1]:3000", now.Add(time.Second), accept)
+	require.True(t, allowed)
+	require.Zero(t, retry)
+	allowed, retry = attempts.verify("[2001:db8::2]:4000", now.Add(authFailureWindow), accept)
+	require.True(t, allowed)
+	require.Zero(t, retry)
 }

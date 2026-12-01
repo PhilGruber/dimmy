@@ -26,22 +26,14 @@ type listRequest struct {
 }
 
 func loadClientConfig() (*string, *int, string) {
-	var filename string
-
 	var port = 8080
 	var host = "localhost"
 	var password string
 
-	if _, err := os.Stat("/etc/dimmy/dimmy.conf"); err == nil {
-		filename = "/etc/dimmy/dimmy.conf"
-	} else if _, err2 := os.Stat("dimmy.conf"); err2 == nil {
-		filename = "dimmy.conf"
-	} else {
-		return &host, &port, password
+	file, err := os.Open("/etc/dimmy/dimmy.conf")
+	if err != nil {
+		file, err = os.Open("dimmy.conf")
 	}
-
-	file, err := os.Open(filename)
-
 	if err != nil {
 		return &host, &port, password
 	}

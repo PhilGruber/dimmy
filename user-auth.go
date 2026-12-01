@@ -17,12 +17,20 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/argon2"
 )
 
 const (
 	loginPath         = "/login"
 	sessionCookieName = "dimmy_session"
 	sessionCookieAge  = 400 * 24 * time.Hour
+
+	passwordSaltSize    = 16
+	passwordHashSize    = 32
+	passwordMemoryKiB   = 19 * 1024
+	passwordIterations  = 2
+	passwordParallelism = 1
 )
 
 //go:embed html/login.html
@@ -70,8 +78,10 @@ func validateSessionKey(key []byte) ([]byte, error) {
 }
 
 type userAuth struct {
-	passwordHash [sha256.Size]byte
+	passwordSalt [passwordSaltSize]byte
+	passwordHash []byte
 	sessionToken string
+	attempts     *authAttempts
 }
 
 func requireUserPassword(next http.Handler, password, configFile string) (http.Handler, error) {
@@ -83,9 +93,16 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 		return nil, fmt.Errorf("load browser session key: %w", err)
 	}
 
-	auth := userAuth{passwordHash: sha256.Sum256([]byte(password))}
+	auth := userAuth{attempts: &authAttempts{}}
 	mac := hmac.New(sha256.New, key)
-	mac.Write(auth.passwordHash[:])
+	// Derive a per-installation salt so cookies survive daemon restarts.
+	mac.Write([]byte("dimmy password salt"))
+	copy(auth.passwordSalt[:], mac.Sum(nil))
+	auth.passwordHash = hashPassword(password, auth.passwordSalt[:])
+
+	mac.Reset()
+	mac.Write([]byte("dimmy session token"))
+	mac.Write(auth.passwordHash)
 	auth.sessionToken = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,8 +125,14 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 		}
 
 		if isAPI {
-			username, password, ok := r.BasicAuth()
-			if ok && username == "dimmy" && auth.matchesPassword(password) {
+			valid, retry := auth.attempts.verify(r.RemoteAddr, time.Now(), func() bool {
+				username, password, ok := r.BasicAuth()
+				return ok && username == "dimmy" && auth.matchesPassword(password)
+			})
+			if rejectThrottledAuth(w, retry) {
+				return
+			}
+			if valid {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -126,9 +149,13 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 	}), nil
 }
 
+func hashPassword(password string, salt []byte) []byte {
+	return argon2.IDKey([]byte(password), salt, passwordIterations, passwordMemoryKiB, passwordParallelism, passwordHashSize)
+}
+
 func (a userAuth) matchesPassword(password string) bool {
-	hash := sha256.Sum256([]byte(password))
-	return subtle.ConstantTimeCompare(hash[:], a.passwordHash[:]) == 1
+	hash := hashPassword(password, a.passwordSalt[:])
+	return subtle.ConstantTimeCompare(hash, a.passwordHash) == 1
 }
 
 func (a userAuth) remember(w http.ResponseWriter, r *http.Request) {
@@ -150,12 +177,19 @@ func (a userAuth) login(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 	case http.MethodPost:
-		if err := r.ParseForm(); err != nil {
+		formErr := r.ParseForm()
+		valid, retry := a.attempts.verify(r.RemoteAddr, time.Now(), func() bool {
+			return formErr == nil && a.matchesPassword(r.PostForm.Get("password"))
+		})
+		if rejectThrottledAuth(w, retry) {
+			return
+		}
+		if formErr != nil {
 			http.Error(w, "Could not read login form", http.StatusBadRequest)
 			return
 		}
 		next = loginDestination(r.PostForm.Get("next"))
-		if a.matchesPassword(r.PostForm.Get("password")) {
+		if valid {
 			a.remember(w, r)
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
