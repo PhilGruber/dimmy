@@ -19,7 +19,7 @@ type DeviceConfig struct {
 	Options  *ConfigOptions `yaml:"options,omitempty"`
 }
 
-// UnmarshalYAML accepts the legacy transformer key; new configs use protocol.
+// UnmarshalYAML normalizes legacy device types and the former transformer key.
 func (c *DeviceConfig) UnmarshalYAML(node *yaml.Node) error {
 	type plainDeviceConfig DeviceConfig
 	var decoded struct {
@@ -32,6 +32,12 @@ func (c *DeviceConfig) UnmarshalYAML(node *yaml.Node) error {
 	*c = DeviceConfig(decoded.plainDeviceConfig)
 	if c.Protocol == "" {
 		c.Protocol = decoded.LegacyTransformer
+	}
+	if c.Type == "zlight" {
+		c.Type = "light"
+	}
+	if c.Type == "light" && c.Protocol == "" {
+		c.Protocol = "zigbee"
 	}
 	return nil
 }

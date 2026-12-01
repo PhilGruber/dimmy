@@ -44,7 +44,7 @@
                             <td>
                                 {{ range .Controls }}<span class="tag control">{{ . }}</span>{{ else }}<span class="muted">None</span>{{ end }}
                             </td>
-                            <td class="actions"><a href="#" class="save-link" data-topic="{{ .Topic }}" data-protocol="{{ .Protocol }}">save</a></td>
+                            <td class="actions"><a href="#" class="save-link" data-topic="{{ .Topic }}" data-protocol="{{ .Protocol }}" {{ if eq .Type "light" }}data-type="light"{{ end }}>save</a></td>
                         </tr>
                     {{ else }}
                         <tr id="empty-row">

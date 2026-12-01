@@ -24,8 +24,8 @@ func (c *recordingClient) Publish(topic string, _ byte, _ bool, payload interfac
 	return completedToken{}
 }
 
-func TestZLightDecodedStateAndTelemetry(t *testing.T) {
-	l := NewZLight(core.DeviceConfig{Protocol: "zigbee"})
+func TestZigbeeLightDecodedStateAndTelemetry(t *testing.T) {
+	l := NewLight(core.DeviceConfig{Protocol: "zigbee"})
 	handler := l.GetMessageHandler(nil, l)
 	handler(nil, &mockMessage{payload: []byte(`{"brightness":127,"state":"ON","battery":80,"linkquality":100}`)})
 	require.Equal(t, l.ValueToPercentage(127), l.GetCurrent())
@@ -37,9 +37,9 @@ func TestZLightDecodedStateAndTelemetry(t *testing.T) {
 	require.Zero(t, l.GetCurrent())
 }
 
-func TestZLightPublishesTransition(t *testing.T) {
+func TestZigbeeLightPublishesTransition(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
-		l := NewZLight(core.DeviceConfig{Topic: "zigbee/light", Protocol: "zigbee", Options: &core.ConfigOptions{Transition: &enabled}})
+		l := NewLight(core.DeviceConfig{Topic: "zigbee/light", Protocol: "zigbee", Options: &core.ConfigOptions{Transition: &enabled}})
 		l.ProcessRequest(core.SwitchRequest{Value: "50", Duration: 5})
 		l.UpdateValue()
 		client := &recordingClient{}
@@ -54,19 +54,18 @@ func TestZLightPublishesTransition(t *testing.T) {
 }
 
 func TestProtocolConfigRoundTrip(t *testing.T) {
-	for _, original := range []DeviceInterface{
-		NewLight(core.DeviceConfig{Protocol: "tasmota"}),
-		NewZLight(core.DeviceConfig{Protocol: "zigbee"}),
-		NewDevice(core.DeviceConfig{Protocol: "zigbee"}),
+	for _, tc := range []struct {
+		device         DeviceInterface
+		kind, protocol string
+	}{
+		{NewLight(core.DeviceConfig{}), "light", "zigbee"},
+		{NewLight(core.DeviceConfig{Protocol: "tasmota"}), "light", "tasmota"},
+		{NewLight(core.DeviceConfig{Protocol: "cbus"}), "light", "cbus"},
+		{NewDevice(core.DeviceConfig{}), "device", "zigbee"},
 	} {
-		config := original.GetConfig("saved")
-		require.NotEmpty(t, config.Protocol)
-		switch config.Type {
-		case "light":
-			require.Equal(t, "tasmota", config.Protocol)
-		default:
-			require.Equal(t, "zigbee", config.Protocol)
-		}
+		config := tc.device.GetConfig("saved")
+		require.Equal(t, tc.protocol, config.Protocol)
+		require.Equal(t, tc.kind, config.Type)
 	}
 }
 
@@ -82,12 +81,8 @@ func TestDiscoveredLightProtocol(t *testing.T) {
 		discovered := NewDeviceFromMessage(tc.topic, tc.data)
 		config := discovered.GetConfig("saved")
 		require.Equal(t, tc.protocol, config.Protocol)
-		var saved DeviceInterface
-		if tc.protocol == "tasmota" {
-			saved = NewLight(config)
-		} else {
-			saved = NewZLight(config)
-		}
+		require.Equal(t, "light", discovered.GetType())
+		saved := NewLight(config)
 		payload, err := json.Marshal(tc.data)
 		require.NoError(t, err)
 		saved.GetMessageHandler(nil, saved)(nil, &mockMessage{payload: payload})
@@ -96,13 +91,10 @@ func TestDiscoveredLightProtocol(t *testing.T) {
 }
 
 func TestDefaultProtocols(t *testing.T) {
-	light := NewLight(core.DeviceConfig{})
-	require.Equal(t, "tasmota", light.GetConfig("light").Protocol)
-	light.GetMessageHandler(nil, light)(nil, &mockMessage{payload: []byte("50")})
-	require.Equal(t, float64(50), light.GetCurrent())
-	zlight := NewZLight(core.DeviceConfig{})
-	require.Equal(t, "zigbee", zlight.GetConfig("zlight").Protocol)
-	topic, _, err := zlight.protocol.PollMessage("zigbee/light", map[string]any{"brightness": 0})
+	light := NewLight(core.DeviceConfig{Type: "light", Topic: "cmnd/lamp"})
+	require.Equal(t, "zigbee", light.GetConfig("light").Protocol)
+	require.Equal(t, "cmnd/lamp", light.GetMqttStateTopic())
+	topic, _, err := light.protocol.PollMessage("zigbee/light", map[string]any{"brightness": 0})
 	require.NoError(t, err)
 	require.Equal(t, "zigbee/light/get", topic)
 	generic := NewDevice(core.DeviceConfig{})
@@ -110,7 +102,7 @@ func TestDefaultProtocols(t *testing.T) {
 }
 
 func TestUnknownProtocolFallsBackToZigbee(t *testing.T) {
-	light := NewZLight(core.DeviceConfig{Protocol: "unknown"})
+	light := NewLight(core.DeviceConfig{Protocol: "unknown"})
 	topic, _, err := light.protocol.PollMessage("zigbee/light", nil)
 	require.NoError(t, err)
 	require.Equal(t, "zigbee/light/get", topic)
@@ -119,31 +111,22 @@ func TestUnknownProtocolFallsBackToZigbee(t *testing.T) {
 }
 
 func TestCbusLightRamps(t *testing.T) {
-	for _, kind := range []string{"light", "zlight"} {
-		t.Run(kind, func(t *testing.T) {
-			config := core.DeviceConfig{Topic: "cbus/lighting/1", Protocol: "cbus"}
-			var light DeviceInterface
-			if kind == "light" {
-				light = NewLight(config)
-			} else {
-				light = NewZLight(config)
-			}
-			require.Equal(t, 255, light.GetMax())
-			require.Equal(t, config.Topic, light.GetMqttStateTopic())
-			for _, tc := range []struct {
-				percentage string
-				level      float64
-			}{{"100", 255}, {"0", 0}} {
-				light.ProcessRequest(core.SwitchRequest{Value: tc.percentage, Duration: 4})
-				light.UpdateValue()
-				client := &recordingClient{}
-				light.PublishValue(client)
-				require.Equal(t, []string{config.Topic + "/set"}, client.topics)
-				require.Equal(t, []map[string]any{{"command": "ramp", "value": tc.level, "time": float64(4)}}, client.messages)
-			}
-			require.NotPanics(t, func() { light.PollValue(nil) })
-		})
+	config := core.DeviceConfig{Topic: "cbus/lighting/1", Protocol: "cbus"}
+	light := NewLight(config)
+	require.Equal(t, 255, light.GetMax())
+	require.Equal(t, config.Topic, light.GetMqttStateTopic())
+	for _, tc := range []struct {
+		percentage string
+		level      float64
+	}{{"100", 255}, {"0", 0}} {
+		light.ProcessRequest(core.SwitchRequest{Value: tc.percentage, Duration: 4})
+		light.UpdateValue()
+		client := &recordingClient{}
+		light.PublishValue(client)
+		require.Equal(t, []string{config.Topic + "/set"}, client.topics)
+		require.Equal(t, []map[string]any{{"command": "ramp", "value": tc.level, "time": float64(4)}}, client.messages)
 	}
+	require.NotPanics(t, func() { light.PollValue(nil) })
 }
 
 type completedToken struct{}
@@ -178,43 +161,27 @@ func TestCbusGenericDeviceCommands(t *testing.T) {
 }
 
 func TestCbusLightStateUpdates(t *testing.T) {
-	for _, kind := range []string{"light", "zlight"} {
-		t.Run(kind, func(t *testing.T) {
-			var light DeviceInterface
-			config := core.DeviceConfig{Protocol: "cbus"}
-			if kind == "light" {
-				light = NewLight(config)
-			} else {
-				light = NewZLight(config)
-			}
-			handler := light.GetMessageHandler(nil, light)
-			for _, tc := range []struct {
-				payload    string
-				percentage float64
-			}{
-				{`{"command":"on"}`, 100},
-				{`{"command":"ramp","value":128,"time":4}`, 51},
-				{`{"command":"off"}`, 0},
-			} {
-				handler(nil, &mockMessage{payload: []byte(tc.payload)})
-				require.InDelta(t, tc.percentage, light.GetCurrent(), 1)
-			}
-		})
+	light := NewLight(core.DeviceConfig{Protocol: "cbus"})
+	handler := light.GetMessageHandler(nil, light)
+	for _, tc := range []struct {
+		payload    string
+		percentage float64
+	}{
+		{`{"command":"on"}`, 100},
+		{`{"command":"ramp","value":128,"time":4}`, 51},
+		{`{"command":"off"}`, 0},
+	} {
+		handler(nil, &mockMessage{payload: []byte(tc.payload)})
+		require.InDelta(t, tc.percentage, light.GetCurrent(), 1)
 	}
 }
 
 func TestLightPollingUsesProtocol(t *testing.T) {
-	for _, zlight := range []bool{false, true} {
-		config := core.DeviceConfig{Topic: "zigbee/lamp", Protocol: "zigbee"}
-		var light DeviceInterface = NewLight(config)
-		if zlight {
-			light = NewZLight(config)
-		}
-		client := &recordingClient{}
-		light.PollValue(client)
-		require.Equal(t, []string{"zigbee/lamp/get"}, client.topics)
-		require.Equal(t, []map[string]any{{"brightness": float64(0)}}, client.messages)
-	}
+	light := NewLight(core.DeviceConfig{Topic: "zigbee/lamp"})
+	client := &recordingClient{}
+	light.PollValue(client)
+	require.Equal(t, []string{"zigbee/lamp/get"}, client.topics)
+	require.Equal(t, []map[string]any{{"brightness": float64(0)}}, client.messages)
 }
 
 func TestLightStatusUsesBrightness(t *testing.T) {
@@ -222,7 +189,7 @@ func TestLightStatusUsesBrightness(t *testing.T) {
 	member := NewLight(core.DeviceConfig{Name: "member"})
 	group := NewGroup(core.DeviceConfig{Name: "group", Options: &core.ConfigOptions{Devices: &members}}, map[string]DeviceInterface{"member": member})
 	require.NotNil(t, group)
-	for _, light := range []DeviceInterface{member, NewZLight(core.DeviceConfig{Type: "zlight"}), group} {
+	for _, light := range []DeviceInterface{member, NewLight(core.DeviceConfig{Protocol: "tasmota"}), group} {
 		light.SetCurrent(50)
 		data, err := json.Marshal(light)
 		require.NoError(t, err)
@@ -243,7 +210,7 @@ func TestNonLightGroupStatusRetainsValue(t *testing.T) {
 	require.NotContains(t, fields, "brightness")
 }
 
-func TestZLightDimToOff(t *testing.T) {
+func TestZigbeeLightDimToOff(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		min        int
@@ -256,7 +223,7 @@ func TestZLightDimToOff(t *testing.T) {
 		{name: "native fade", transition: true, duration: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			light := NewZLight(core.DeviceConfig{
+			light := NewLight(core.DeviceConfig{
 				Topic: "zigbee/light", Protocol: "zigbee",
 				Options: &core.ConfigOptions{Min: &tc.min, Transition: &tc.transition},
 			})
@@ -289,8 +256,8 @@ func TestZLightDimToOff(t *testing.T) {
 	}
 }
 
-func TestZLightCanRetryOffWithoutDimmingUp(t *testing.T) {
-	light := NewZLight(core.DeviceConfig{Topic: "zigbee/light", Protocol: "zigbee"})
+func TestZigbeeLightCanRetryOffWithoutDimmingUp(t *testing.T) {
+	light := NewLight(core.DeviceConfig{Topic: "zigbee/light", Protocol: "zigbee"})
 	client := &recordingClient{}
 	handler := light.GetMessageHandler(nil, light)
 	reportOn := func() {

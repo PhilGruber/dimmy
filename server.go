@@ -92,8 +92,6 @@ func (s *Server) initialize(config *core.ServerConfig) {
 			s.devices[deviceConfig.Name] = dimmyDevices.NewSwitch(deviceConfig)
 		case "light":
 			s.devices[deviceConfig.Name] = dimmyDevices.NewLight(deviceConfig)
-		case "zlight":
-			s.devices[deviceConfig.Name] = dimmyDevices.NewZLight(deviceConfig)
 		case "ircontrol":
 			s.devices[deviceConfig.Name] = dimmyDevices.NewIrControl(deviceConfig)
 		case "shell":

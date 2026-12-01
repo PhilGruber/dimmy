@@ -9,8 +9,9 @@ import (
 
 func TestNewLight_MqttStateTopicTransform(t *testing.T) {
 	l := NewLight(core.DeviceConfig{
-		Name:  "test",
-		Topic: "cmnd/living",
+		Name:     "test",
+		Topic:    "cmnd/living",
+		Protocol: "tasmota",
 	})
 	if l.MqttState != "tele/living/STATE" {
 		t.Errorf("expected tele/living/STATE, got %s", l.MqttState)

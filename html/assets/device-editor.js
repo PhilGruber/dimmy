@@ -26,7 +26,7 @@
     const memberSelect = document.getElementById('group-member-select');
     const addMember = document.getElementById('add-group-member');
     let members = [];
-    const memberType = device => ({ zlight: 'light', device: 'sensor', ircontrol: 'IRControl' }[device.Type] || device.Type);
+    const memberType = device => ({ device: 'sensor', ircontrol: 'IRControl' }[device.Type] || device.Type);
     function renderMembers() {
         memberSection.hidden = type.value !== 'group';
         memberList.replaceChildren();

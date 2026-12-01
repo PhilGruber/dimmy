@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/PhilGruber/dimmy/core"
@@ -14,6 +15,7 @@ import (
 
 type Light struct {
 	Dimmable
+	forceOff atomic.Bool
 }
 
 type lightStateMessage struct {
@@ -22,9 +24,6 @@ type lightStateMessage struct {
 }
 
 func NewLight(config core.DeviceConfig) *Light {
-	if config.Protocol == "" {
-		config.Protocol = "tasmota"
-	}
 	d := Light{}
 	d.Icon = "💡"
 	d.setBaseConfig(config)
@@ -87,49 +86,96 @@ func (l *Light) SetReceiverValue(key string, value interface{}) {
 	}
 }
 
-func (l *Light) PublishValue(mqtt mqtt.Client) {
-	tt := time.Now()
-	newVal := l.PercentageToValue(l.GetCurrent())
-	if newVal != l.LastSent {
-		l.LastChanged = &tt
-		l.LastSent = newVal
-		data := make(map[string]any)
-		data["brightness"] = newVal
-		if l.transition {
-			data["transition"] = l.TransitionTime
-		}
-		topic, value, err := l.protocol.Encode(l.GetMqttTopic(), data)
-		if err != nil {
-			log.Println("Error: " + err.Error())
-			return
-		}
-		mqtt.Publish(topic, 0, false, value)
+func (l *Light) ProcessRequest(request core.SwitchRequest) {
+	l.Dimmable.ProcessRequest(request)
+	if _, zigbee := l.protocol.(transform.ZigbeeProtocol); zigbee {
+		l.forceOff.Store(request.Force && l.GetTarget() == 0)
 	}
 }
 
+func (l *Light) UpdateValue() (float64, bool) {
+	value, changed := l.Dimmable.UpdateValue()
+	if value == 0 && l.GetTarget() == 0 && l.GetCurrent() == 0 {
+		// A manual off request can retry even if the last send left our level at zero.
+		changed = l.forceOff.Swap(false) || changed
+	}
+	return value, changed
+}
+
+func (l *Light) PublishValue(client mqtt.Client) {
+	current := l.GetCurrent()
+	newVal := l.PercentageToValue(current)
+	_, zigbee := l.protocol.(transform.ZigbeeProtocol)
+	zigbeeOff := zigbee && current == 0
+	if zigbeeOff {
+		newVal = 0
+	} else if zigbee {
+		newVal = max(1, newVal)
+	}
+	if newVal == l.LastSent && !zigbeeOff {
+		return
+	}
+	now := time.Now()
+	l.LastChanged = &now
+	l.LastSent = newVal
+
+	data := make(map[string]any)
+	if zigbeeOff {
+		// Instant Zigbee off uses the on/off command without a brightness level.
+		data["state"] = "OFF"
+	} else {
+		data["brightness"] = newVal
+		if zigbee {
+			data["state"] = "ON"
+		}
+	}
+	if l.transition && (!zigbeeOff || l.TransitionTime > 0) {
+		data["transition"] = l.TransitionTime
+	}
+	topic, payload, err := l.protocol.Encode(l.GetMqttTopic(), data)
+	if err != nil {
+		log.Println("Error: " + err.Error())
+		return
+	}
+	client.Publish(topic, 0, false, payload)
+}
+
 func (l *Light) GetMessageHandler(chan core.SwitchRequest, DeviceInterface) mqtt.MessageHandler {
-	return func(client mqtt.Client, mqttMessage mqtt.Message) {
-		payload := mqttMessage.Payload()
-		data, err := l.protocol.Decode(payload)
+	return func(_ mqtt.Client, message mqtt.Message) {
+		data, err := l.protocol.Decode(message.Payload())
 		if err != nil {
 			log.Printf("[%32s] Error: %s\n", l.Name, err.Error())
 			return
 		}
 
-		if data["state"] == "OFF" {
-			data["brightness"] = 0
-		}
-		if !l.transition && math.Round(l.GetTarget()) != math.Round(l.GetCurrent()) {
+		_, zigbee := l.protocol.(transform.ZigbeeProtocol)
+		if !zigbee && !l.transition && math.Round(l.GetTarget()) != math.Round(l.GetCurrent()) {
 			return
 		}
-		value, ok := transform.IntValue(data["brightness"])
-		if !ok {
-			log.Printf("[%32s] Invalid light value: %v", l.Name, data["brightness"])
-			return
+		state, brightness := data["state"], data["brightness"]
+		if state == "OFF" || brightness != nil || !zigbee {
+			percentage := 0.0
+			if state != "OFF" {
+				value, ok := transform.IntValue(brightness)
+				if !ok {
+					log.Printf("[%32s] Invalid light value: %v", l.Name, brightness)
+					return
+				}
+				percentage = l.ValueToPercentage(value)
+				if zigbee && state == "ON" && percentage == 0 {
+					// A lamp can be on at its configured minimum level.
+					percentage = 1
+				}
+			}
+			if !zigbee {
+				l.setTarget(percentage)
+			}
+			l.SetCurrent(percentage)
 		}
-		percentage := l.ValueToPercentage(value)
-		l.setTarget(percentage)
-		l.SetCurrent(percentage)
+		l.parseDefaultValues(data)
+		if zigbee && l.transition {
+			l.setTarget(l.GetCurrent())
+		}
 	}
 }
 

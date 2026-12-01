@@ -128,22 +128,17 @@ func TestIRCommandTriggers(t *testing.T) {
 }
 
 func TestCbusBrightnessTriggers(t *testing.T) {
-	for _, kind := range []string{"light", "zlight"} {
-		for _, transition := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/transition=%t", kind, transition), func(t *testing.T) {
-				config := core.DeviceConfig{Name: "Cbus light", Protocol: "cbus", Options: &core.ConfigOptions{Transition: &transition}}
-				var light DeviceInterface = NewLight(config)
-				if kind == "zlight" {
-					light = NewZLight(config)
-				}
-				require.Contains(t, light.GetTriggers(), "brightness")
-				rule := NewRule(core.RuleConfig{Triggers: []core.TriggerConfig{{DeviceName: config.Name, Key: "brightness", Condition: core.ReceiverConditionConfig{Operator: ">", Value: 0}}}}, map[string]DeviceInterface{config.Name: light})
-				handler := light.GetMessageHandler(nil, light)
-				handler(nil, &mockMessage{payload: []byte(`{"command":"ramp","value":128,"time":0}`)})
-				require.True(t, rule.CheckTriggers())
-				handler(nil, &mockMessage{payload: []byte(`{"command":"off"}`)})
-				require.False(t, rule.CheckTriggers())
-			})
-		}
+	for _, transition := range []bool{true, false} {
+		t.Run(fmt.Sprintf("transition=%t", transition), func(t *testing.T) {
+			config := core.DeviceConfig{Name: "Cbus light", Protocol: "cbus", Options: &core.ConfigOptions{Transition: &transition}}
+			light := NewLight(config)
+			require.Contains(t, light.GetTriggers(), "brightness")
+			rule := NewRule(core.RuleConfig{Triggers: []core.TriggerConfig{{DeviceName: config.Name, Key: "brightness", Condition: core.ReceiverConditionConfig{Operator: ">", Value: 0}}}}, map[string]DeviceInterface{config.Name: light})
+			handler := light.GetMessageHandler(nil, light)
+			handler(nil, &mockMessage{payload: []byte(`{"command":"ramp","value":128,"time":0}`)})
+			require.True(t, rule.CheckTriggers())
+			handler(nil, &mockMessage{payload: []byte(`{"command":"off"}`)})
+			require.False(t, rule.CheckTriggers())
+		})
 	}
 }

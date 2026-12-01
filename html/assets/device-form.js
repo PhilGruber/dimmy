@@ -27,7 +27,7 @@
     const minimum = form.elements.min;
     const maximum = form.elements.max;
     function updateBounds() {
-        const visible = ['light', 'zlight'].includes(form.elements.type.value);
+        const visible = form.elements.type.value === 'light';
         form.querySelector('.device-bounds').hidden = !visible;
         document.getElementById('device-bounds-help').hidden = !visible;
         minimum.disabled = maximum.disabled = !visible;

@@ -15,13 +15,14 @@ database_path: /var/lib/dimmy/dimmy.db
 devices:
 - name: "Livingroom-Lamp1"
   room: "Livingroom" # Optional string; defaults to "" when omitted.
-  type: zlight
+  type: light
   topic: zigbee/Livingroom-1
   options:
     hidden: true
 
 - name: "Livingroom-Lamp2"
   type: light
+  protocol: tasmota
   topic: cmnd/livingroom/filament/dimmer
   options:
     max: 50
@@ -29,6 +30,7 @@ devices:
 
 - name: "Livingroom-Spotlight"
   type: light
+  protocol: tasmota
   topic: cmnd/livingroom/ceiling/dimmer
   options:
     hidden: true
@@ -41,15 +43,17 @@ devices:
     - Livingroom-Spotlight
 
 - name: "Bedroom"
-  type: zlight
+  type: light
   topic: zigbee/led-strip-1
 
 - name: "Dining Table"
   type: light
+  protocol: tasmota
   topic: cmnd/dining/ceiling/dimmer
 
 - name: "Balcony"
   type: light
+  protocol: tasmota
   topic: cmnd/balcony/light/dimmer
   hidden: true
 

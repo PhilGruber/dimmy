@@ -9,8 +9,8 @@ import (
 func TestValidateGroupMembers(t *testing.T) {
 	devices := []DeviceConfig{
 		{Name: "group", Type: "group"},
-		{Name: "lamp", Type: "light"},
-		{Name: "zigbee-lamp", Type: "zlight"},
+		{Name: "lamp", Type: "light", Protocol: "tasmota"},
+		{Name: "zigbee-lamp", Type: "light", Protocol: "zigbee"},
 		{Name: "sensor", Type: "device"},
 		{Name: "other-group", Type: "group"},
 	}

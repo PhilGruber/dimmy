@@ -87,9 +87,6 @@ func (d *Device) setBaseConfig(config core.DeviceConfig) {
 
 	if config.Protocol == "" {
 		config.Protocol = "zigbee"
-		if config.Type == "light" {
-			config.Protocol = "tasmota"
-		}
 	}
 	d.protocolName = config.Protocol
 	switch config.Protocol {
@@ -434,16 +431,16 @@ func LikelyDeviceTopic(topic string) string {
 func LikelyDeviceType(topic string, data map[string]any) string {
 	if _, ok := data["brightness"]; ok {
 		if _, ok := data["color"]; ok {
-			return "zlight"
+			return "light"
 		}
 		if _, ok := data["color_temp"]; ok {
-			return "zlight"
+			return "light"
 		}
 		if _, ok := data["color_mode"]; ok {
-			return "zlight"
+			return "light"
 		}
 		if state, ok := data["state"]; ok && (state == "ON" || state == "OFF") {
-			return "zlight"
+			return "light"
 		}
 	}
 	if _, ok := data["Dimmer"]; ok {

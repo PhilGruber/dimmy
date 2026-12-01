@@ -96,3 +96,23 @@ func TestDeviceProtocolConfig(t *testing.T) {
 		require.NotContains(t, string(data), "transformer:")
 	}
 }
+
+func TestLoadLightTypes(t *testing.T) {
+	for _, tc := range []struct{ input, protocol string }{
+		{"type: light", "zigbee"},
+		{"type: zlight", "zigbee"},
+		{"type: zlight\nprotocol: cbus", "cbus"},
+		{"type: light\nprotocol: tasmota", "tasmota"},
+		{"type: zlight\ntransformer: zigbee", "zigbee"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			var config DeviceConfig
+			require.NoError(t, yaml.Unmarshal([]byte(tc.input), &config))
+			require.Equal(t, "light", config.Type)
+			require.Equal(t, tc.protocol, config.Protocol)
+			data, err := yaml.Marshal(config)
+			require.NoError(t, err)
+			require.Contains(t, string(data), "type: light")
+		})
+	}
+}
