@@ -94,13 +94,15 @@ func requireUserPassword(next http.Handler, password, configFile string) (http.H
 	}
 
 	auth := userAuth{attempts: &authAttempts{}}
-	rand.Read(auth.passwordSalt[:])
+	mac := hmac.New(sha256.New, key)
+	// Derive a per-installation salt so cookies survive daemon restarts.
+	mac.Write([]byte("dimmy password salt"))
+	copy(auth.passwordSalt[:], mac.Sum(nil))
 	auth.passwordHash = hashPassword(password, auth.passwordSalt[:])
 
-	// Keep cookies issued by older versions valid across a daemon upgrade.
-	sessionDigest := sha256.Sum256([]byte(password))
-	mac := hmac.New(sha256.New, key)
-	mac.Write(sessionDigest[:])
+	mac.Reset()
+	mac.Write([]byte("dimmy session token"))
+	mac.Write(auth.passwordHash)
 	auth.sessionToken = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
