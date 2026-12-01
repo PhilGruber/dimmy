@@ -13,7 +13,6 @@ import (
 
 type ZLight struct {
 	Light
-	StupidHack bool
 	forceOff   atomic.Bool
 }
 
@@ -43,9 +42,6 @@ func NewZLight(config core.DeviceConfig) *ZLight {
 			d.transition = *config.Options.Transition
 		}
 
-		if config.Options.StupidHack {
-			d.StupidHack = config.Options.StupidHack
-		}
 	}
 
 	d.Triggers = []string{"brightness"}
