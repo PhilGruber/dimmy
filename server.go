@@ -222,6 +222,7 @@ func (s *Server) routes(webRoot string) http.Handler {
 	mux.Handle("/devices/edit", s.EditDevices(webRoot))
 	mux.Handle("/devices", s.EditDevices(webRoot))
 	mux.Handle("/devices/edit/save", s.SaveDeviceEdits())
+	mux.Handle("/devices/edit/delete", s.DeleteDevice())
 	mux.Handle("/rules/add-single-use", s.AddSingleUseRule(webRoot))
 	mux.Handle("/rules/edit", s.EditRules(webRoot))
 	mux.Handle("/api/rules", s.SaveRules())

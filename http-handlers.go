@@ -252,8 +252,9 @@ func (s *Server) EditDevices(webroot string) http.HandlerFunc {
 			Rooms        []string
 			DevicesJSON  template.JS
 			Saved        bool
+			Deleted      bool
 			Icons        []deviceIconChoice
-		}{devices, groups, rooms, template.JS(data), r.URL.Query().Get("saved") == "1", deviceIconChoices(webroot)}); err != nil {
+		}{devices, groups, rooms, template.JS(data), r.URL.Query().Get("saved") == "1", r.URL.Query().Get("deleted") == "1", deviceIconChoices(webroot)}); err != nil {
 			log.Println(err)
 		}
 	}
@@ -354,6 +355,33 @@ func (s *Server) SaveDeviceEdits() http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"message": "Saved. Restart dimmyd to apply the changes."})
+	}
+}
+
+func (s *Server) DeleteDevice() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		if err := r.ParseForm(); err != nil || r.PostForm.Get("name") == "" {
+			http.Error(w, "device name is required", http.StatusBadRequest)
+			return
+		}
+		s.mutex.Lock()
+		defer s.mutex.Unlock()
+		err := core.DeleteConfiguredDevice(s.config.Filename, r.PostForm.Get("name"))
+		switch {
+		case errors.Is(err, core.ErrDeviceNotFound):
+			http.Error(w, "configured device not found", http.StatusNotFound)
+		case err != nil:
+			log.Printf("Could not delete configured device: %v", err)
+			http.Error(w, "could not delete device configuration", http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 	}
 }
 

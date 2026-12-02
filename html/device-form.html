@@ -1,5 +1,5 @@
 {{ define "device-form" }}
-<link rel="stylesheet" href="/assets/device-form.css?v=4">
+<link rel="stylesheet" href="/assets/device-form.css?v=5">
         <dialog id="save-device-modal" class="save-modal">
             <form id="save-device-form" method="dialog" class="save-modal-form">
                 <h2>Save device</h2>
@@ -91,6 +91,7 @@
                 </select>
 
                 <div class="save-modal-actions">
+                    {{ block "device-delete-button" . }}{{ end }}
                     <button type="button" id="cancel-save-btn" class="secondary-btn">Cancel</button>
                     <button type="submit" id="confirm-save-btn" class="primary-btn">Save</button>
                 </div>

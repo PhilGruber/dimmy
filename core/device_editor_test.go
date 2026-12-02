@@ -78,3 +78,23 @@ devices:
 	require.False(t, *configured[0].Options.Hidden)
 	require.True(t, configured[0].Options.PreventResending)
 }
+
+func TestDeleteLastDevice(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "devices.yaml")
+	require.NoError(t, os.WriteFile(filename, []byte("devices: [{name: last, type: light}]\n"), 0o600))
+	require.NoError(t, DeleteConfiguredDevice(filename, "last"))
+	devices, err := LoadConfiguredDevices(filename)
+	require.NoError(t, err)
+	require.Empty(t, devices)
+	require.ErrorIs(t, DeleteConfiguredDevice(filename, "last"), ErrDeviceNotFound)
+}
+
+func TestDeleteDeviceWithReferencedAnchorPreservesConfig(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "devices.yaml")
+	original := "devices:\n  - name: &label lamp\n    type: light\n  - name: other\n    type: light\n    label: *label\n"
+	require.NoError(t, os.WriteFile(filename, []byte(original), 0o600))
+	require.Error(t, DeleteConfiguredDevice(filename, "lamp"))
+	data, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Equal(t, original, string(data))
+}

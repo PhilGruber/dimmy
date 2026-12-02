@@ -12,6 +12,7 @@ import (
 
 	"github.com/PhilGruber/dimmy/core"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestDeviceEditor(t *testing.T) {
@@ -267,4 +268,99 @@ func TestEditGenericDeviceFields(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, devices[1].Options.Fields)
 	require.Empty(t, *devices[1].Options.Sensors)
+}
+
+func TestDeleteConfiguredDevice(t *testing.T) {
+	const name = "Bedroom lamp / 1"
+	filename := filepath.Join(t.TempDir(), "dimmyd.conf.yaml")
+	original := `# Keep this comment.
+custom_setting: preserved
+devices:
+  - name: Bedroom lamp / 1
+    type: light
+    topic: zigbee/bedroom
+  - name: other
+    type: light
+    topic: zigbee/other
+  - name: group
+    type: group
+    options:
+      devices: [Bedroom lamp / 1, other]
+panels:
+  - label: Lights
+    devices: [Bedroom lamp / 1, other]
+rules:
+  - triggers:
+      - device: Bedroom lamp / 1
+        key: brightness
+        condition: {operator: ">", value: 0}
+      - device: other
+        key: brightness
+        condition: {operator: ">", value: 0}
+    receivers:
+      - device: other
+        key: brightness
+        value: "50"
+`
+	require.NoError(t, os.WriteFile(filename, []byte(original), 0o600))
+	s := &Server{config: &core.ServerConfig{Filename: filename}}
+	handler := newHTTPServer(":0", s.routes("html")).Handler
+	send := func(method, path, device, origin string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, strings.NewReader(url.Values{"name": {device}}.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			request.Header.Set("Origin", origin)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	editor := send(http.MethodGet, "/devices/edit", "", "")
+	require.Equal(t, http.StatusOK, editor.Code)
+	require.Contains(t, editor.Body.String(), `id="delete-device-btn"`)
+	discovery := send(http.MethodGet, "/devices/new-devices", "", "")
+	require.Equal(t, http.StatusOK, discovery.Code)
+	require.NotContains(t, discovery.Body.String(), `id="delete-device-btn"`)
+
+	const deletePath = "/devices/edit/delete"
+	require.Equal(t, http.StatusMethodNotAllowed, send(http.MethodGet, deletePath, name, "").Code)
+	require.Equal(t, http.StatusBadRequest, send(http.MethodPost, deletePath, "", "").Code)
+	require.Equal(t, http.StatusNotFound, send(http.MethodPost, deletePath, "missing", "").Code)
+	require.Equal(t, http.StatusForbidden, send(http.MethodPost, deletePath, name, "https://other.example").Code)
+	before, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Equal(t, original, string(before))
+
+	response := send(http.MethodPost, deletePath, name, "")
+	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
+	require.Equal(t, http.StatusNotFound, send(http.MethodPost, deletePath, name, "").Code)
+
+	saved, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Contains(t, string(saved), "# Keep this comment.")
+	require.Contains(t, string(saved), "custom_setting: preserved")
+	info, err := os.Stat(filename)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
+	var config core.ServerConfig
+	require.NoError(t, yaml.Unmarshal(saved, &config))
+	require.Len(t, config.Devices, 2)
+	require.Equal(t, "other", config.Devices[0].Name)
+	require.Equal(t, "group", config.Devices[1].Name)
+	require.Equal(t, []string{"other"}, *config.Devices[1].Options.Devices)
+	require.Equal(t, []string{"other"}, config.Panels[0].Devices)
+	require.Equal(t, name, config.Rules[0].Triggers[0].DeviceName)
+
+	devices := send(http.MethodGet, "/devices?deleted=1", "", "")
+	require.Equal(t, http.StatusOK, devices.Code)
+	require.Contains(t, devices.Body.String(), "Device deleted.")
+	require.NotContains(t, devices.Body.String(), name)
+
+	s.initialize(&config)
+	require.NotContains(t, s.devices, name)
+	s.devices["other"].SetCurrent(100)
+	require.Len(t, s.rules, 1)
+	require.False(t, s.rules[0].CheckTriggers(), "dropping a required trigger must not activate the rule")
 }
