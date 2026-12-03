@@ -5,8 +5,6 @@ import "fmt"
 // GroupMemberType matches the runtime device types used by NewGroup.
 func GroupMemberType(deviceType string) string {
 	switch deviceType {
-	case "zlight":
-		return "light"
 	case "device":
 		return "sensor"
 	case "ircontrol":

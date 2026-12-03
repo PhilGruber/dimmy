@@ -493,7 +493,7 @@ func getIcon(deviceType string) string {
 		return "🔋"
 	case "power":
 		return "⚡"
-	case "light", "zlight":
+	case "light":
 		return "💡"
 	case "motor_speed":
 		return "🌀"

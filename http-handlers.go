@@ -295,7 +295,7 @@ func (s *Server) SaveDeviceEdits() http.HandlerFunc {
 		}
 		if deviceType != original.Type {
 			switch deviceType {
-			case "device", "ircontrol", "light", "zlight", "group":
+			case "device", "ircontrol", "light", "group":
 			default:
 				http.Error(w, "unsupported device type", http.StatusBadRequest)
 				return
@@ -461,12 +461,9 @@ func (s *Server) ShowUnknownDevices(webroot string) http.HandlerFunc {
 				Topic: device.GetMqttTopic(),
 				Type:  device.GetType(),
 			}
-			view.Protocol = "zigbee"
-			prefix := strings.ToLower(view.Topic)
-			if strings.HasPrefix(prefix, "cbus") {
-				view.Protocol = "cbus"
-			} else if strings.HasPrefix(prefix, "tele") || strings.HasPrefix(prefix, "stat") {
-				view.Protocol = "tasmota"
+			view.Protocol = device.GetConfig(view.Name).Protocol
+			if view.Protocol != "cbus" && view.Protocol != "tasmota" {
+				view.Protocol = "zigbee"
 			}
 			if generic, ok := device.(*dimmyDevices.GenericDevice); ok {
 				for _, sensor := range generic.GetSensors() {
@@ -574,8 +571,6 @@ func (s *Server) SaveUnknownDevice() http.HandlerFunc {
 			switch deviceType {
 			case "generic-device":
 				device = s.newGenericDevice(deviceConfig)
-			case "zlight":
-				device = dimmyDevices.NewZLight(deviceConfig)
 			case "light":
 				device = dimmyDevices.NewLight(deviceConfig)
 			case "ir-control":

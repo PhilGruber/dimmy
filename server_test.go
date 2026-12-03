@@ -517,8 +517,8 @@ func (d *subscribedDevice) GetMessageHandler(chan core.SwitchRequest, dimmyDevic
 func (d *subscribedDevice) PollValue(mqtt.Client) { d.polls++ }
 
 func TestMqttReconnectRestoresSubscriptions(t *testing.T) {
-	first := &subscribedDevice{DeviceInterface: dimmyDevices.NewLight(core.DeviceConfig{Name: "first", Topic: "cmnd/shared"})}
-	second := &subscribedDevice{DeviceInterface: dimmyDevices.NewLight(core.DeviceConfig{Name: "second", Topic: "cmnd/shared"})}
+	first := &subscribedDevice{DeviceInterface: dimmyDevices.NewLight(core.DeviceConfig{Name: "first", Topic: "cmnd/shared", Protocol: "tasmota"})}
+	second := &subscribedDevice{DeviceInterface: dimmyDevices.NewLight(core.DeviceConfig{Name: "second", Topic: "cmnd/shared", Protocol: "tasmota"})}
 	members := []string{"first"}
 	all := map[string]dimmyDevices.DeviceInterface{"first": first, "second": second}
 	all["group"] = dimmyDevices.NewGroup(core.DeviceConfig{Name: "group", Options: &core.ConfigOptions{Devices: &members}}, all)
@@ -534,7 +534,7 @@ func TestMqttReconnectRestoresSubscriptions(t *testing.T) {
 	require.Equal(t, 1, first.messages)
 	require.Equal(t, 1, second.messages)
 	// Simulate a clean broker session after reconnect, including a saved device.
-	third := &subscribedDevice{DeviceInterface: dimmyDevices.NewLight(core.DeviceConfig{Name: "third", Topic: "cmnd/new"})}
+	third := &subscribedDevice{DeviceInterface: dimmyDevices.NewLight(core.DeviceConfig{Name: "third", Topic: "cmnd/new", Protocol: "tasmota"})}
 	s.devices["third"] = third
 	c.handlers = make(map[string]mqtt.MessageHandler)
 	c.subscriptions = nil
@@ -643,4 +643,44 @@ func (b *dashboardScaleBroker) Publish(topic string, _ byte, _ bool, payload any
 	b.topic = topic
 	b.payload = string(payload.([]byte))
 	return subscriptionToken{}
+}
+
+func TestSaveDiscoveredLightsByProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		protocol, topic string
+		report          map[string]any
+	}{
+		{"zigbee", "zigbee/lamp", map[string]any{"brightness": float64(127), "state": "ON"}},
+		{"tasmota", "cmnd/lamp", map[string]any{"Dimmer": float64(50), "POWER": "ON"}},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "dimmyd.conf.yaml")
+			require.NoError(t, os.WriteFile(filename, []byte("devices: []\n"), 0o600))
+			discovered := dimmyDevices.NewDeviceFromMessage(tc.topic, tc.report)
+			server := &Server{
+				devices:        make(map[string]dimmyDevices.DeviceInterface),
+				unknownDevices: map[string]dimmyDevices.DeviceInterface{tc.topic: discovered},
+				config:         &core.ServerConfig{Filename: filename},
+			}
+			page := httptest.NewRecorder()
+			server.ShowUnknownDevices("html")(page, httptest.NewRequest(http.MethodGet, "/devices/new-devices", nil))
+			require.Equal(t, http.StatusOK, page.Code)
+			require.Contains(t, page.Body.String(), `data-protocol="`+tc.protocol+`" data-type="light"`)
+			require.NotContains(t, page.Body.String(), `value="zlight"`)
+
+			form := url.Values{"name": {"lamp"}, "topic": {tc.topic}, "type": {"light"}, "protocol": {tc.protocol}}
+			request := httptest.NewRequest(http.MethodPost, "/devices/new-devices/save", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response := httptest.NewRecorder()
+			server.SaveUnknownDevice()(response, request)
+			require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+			require.IsType(t, &dimmyDevices.Light{}, server.devices["lamp"])
+
+			configs, err := core.LoadConfiguredDevices(filename)
+			require.NoError(t, err)
+			require.Len(t, configs, 1)
+			require.Equal(t, "light", configs[0].Type)
+			require.Equal(t, tc.protocol, configs[0].Protocol)
+		})
+	}
 }
