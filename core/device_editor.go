@@ -196,26 +196,26 @@ func writeDeviceConfig(filename string, doc *yaml.Node) error {
 	return os.Rename(temp.Name(), filename)
 }
 
-// DeleteConfiguredDevice removes a device and its group and panel memberships.
-func DeleteConfiguredDevice(filename, name string) error {
+// PrepareDeviceDeletion identifies device and rule changes without writing.
+func PrepareDeviceDeletion(filename, rulesPath, name string) (*DeviceDeletion, error) {
 	data, err := os.ReadFile(filename)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return err
+		return nil, err
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return errors.New("config file must contain a YAML mapping")
+		return nil, errors.New("config file must contain a YAML mapping")
 	}
 	root := doc.Content[0]
 	devices := configMappingValue(root, "devices")
 	if devices == nil || devices.Tag == "!!null" {
-		return ErrDeviceNotFound
+		return nil, ErrDeviceNotFound
 	}
 	if devices.Kind != yaml.SequenceNode {
-		return errors.New("config devices must be a YAML sequence")
+		return nil, errors.New("config devices must be a YAML sequence")
 	}
 
 	index := -1
@@ -226,11 +226,11 @@ func DeleteConfiguredDevice(filename, name string) error {
 			Type string
 		}
 		if err := node.Decode(&device); err != nil {
-			return err
+			return nil, err
 		}
 		if device.Name == name {
 			if index != -1 {
-				return fmt.Errorf("multiple devices named %s", name)
+				return nil, fmt.Errorf("multiple devices named %s", name)
 			}
 			index = i
 			continue
@@ -240,7 +240,7 @@ func DeleteConfiguredDevice(filename, name string) error {
 		}
 	}
 	if index == -1 {
-		return ErrDeviceNotFound
+		return nil, ErrDeviceNotFound
 	}
 	devices.Content = append(devices.Content[:index], devices.Content[index+1:]...)
 	for _, group := range groups {
@@ -252,17 +252,11 @@ func DeleteConfiguredDevice(filename, name string) error {
 		}
 	}
 
-	// Detect dangling aliases before replacing the file if the removed entry
-	// contained an anchor that is still used elsewhere.
-	encoded, err := yaml.Marshal(&doc)
-	if err != nil {
-		return err
+	deletion := &DeviceDeletion{configPath: filename, config: doc}
+	if err := deletion.prepareRules(rulesPath, name); err != nil {
+		return nil, err
 	}
-	var validated yaml.Node
-	if err := yaml.Unmarshal(encoded, &validated); err != nil {
-		return err
-	}
-	return writeDeviceConfig(filename, &doc)
+	return deletion, nil
 }
 
 func configMappingValue(mapping *yaml.Node, key string) *yaml.Node {

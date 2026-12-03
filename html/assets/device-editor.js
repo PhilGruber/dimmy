@@ -168,13 +168,20 @@
     deleteButton.addEventListener('click', async () => {
         if (!active || submit.disabled) return;
         const deviceName = active.device.Name;
-        if (!window.confirm(`Delete "${deviceName}" from the configuration? Restart dimmyd to apply the deletion.`)) return;
+        const fields = new URLSearchParams({ name: deviceName });
         submit.disabled = deleteButton.disabled = true;
         try {
+            const preview = await fetch(`/devices/edit/delete?${fields}`);
+            if (!preview.ok) throw new Error((await preview.text()).trim() || 'Could not check attached rules.');
+            const { rules } = await preview.json();
+            const warning = rules === 1 ? ' This also deletes 1 attached rule.'
+                : rules > 1 ? ` This also deletes ${rules} attached rules.` : '';
+            if (!window.confirm(`Delete "${deviceName}" from the configuration?${warning} Restart dimmyd to apply the deletion.`)) return;
+            fields.set('rules', rules);
             const response = await fetch('/devices/edit/delete', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({ name: deviceName })
+                body: fields
             });
             if (!response.ok) throw new Error((await response.text()).trim() || 'Could not delete device.');
             window.location.assign('/devices?deleted=1');

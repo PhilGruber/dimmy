@@ -412,3 +412,17 @@ func (r *Rule) ClearTriggers() {
 		}
 	}
 }
+
+func (r *Rule) ReferencesDevice(name string) bool {
+	for _, trigger := range r.Triggers {
+		if trigger.Device.GetName() == name {
+			return true
+		}
+	}
+	for _, receiver := range r.Receivers {
+		if receiver.Device.GetName() == name {
+			return true
+		}
+	}
+	return false
+}
