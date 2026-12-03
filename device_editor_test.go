@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/PhilGruber/dimmy/core"
+	dimmyDevices "github.com/PhilGruber/dimmy/devices"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestDeviceEditor(t *testing.T) {
@@ -267,4 +269,162 @@ func TestEditGenericDeviceFields(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, devices[1].Options.Fields)
 	require.Empty(t, *devices[1].Options.Sensors)
+}
+
+func TestDeleteConfiguredDevice(t *testing.T) {
+	const name = "Bedroom lamp / 1"
+	filename := filepath.Join(t.TempDir(), "dimmyd.conf.yaml")
+	original := `# Keep this comment.
+custom_setting: preserved
+devices:
+  - name: Bedroom lamp / 1
+    type: light
+    topic: zigbee/bedroom
+  - name: other
+    type: light
+    topic: zigbee/other
+  - name: group
+    type: group
+    options:
+      devices: [Bedroom lamp / 1, other]
+panels:
+  - label: Lights
+    devices: [Bedroom lamp / 1, other]
+rules:
+  - triggers:
+      - device: Bedroom lamp / 1
+        key: brightness
+        condition: {operator: ">", value: 0}
+      - device: other
+        key: brightness
+        condition: {operator: ">", value: 0}
+    receivers:
+      - device: other
+        key: brightness
+        value: "50"
+`
+	require.NoError(t, os.WriteFile(filename, []byte(original), 0o600))
+	s := &Server{config: &core.ServerConfig{Filename: filename}}
+	handler := newHTTPServer(":0", s.routes("html")).Handler
+	send := func(method, path, device, origin string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, strings.NewReader(url.Values{"name": {device}, "rules": {"1"}}.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			request.Header.Set("Origin", origin)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	editor := send(http.MethodGet, "/devices/edit", "", "")
+	require.Equal(t, http.StatusOK, editor.Code)
+	require.Contains(t, editor.Body.String(), `id="delete-device-btn"`)
+	discovery := send(http.MethodGet, "/devices/new-devices", "", "")
+	require.Equal(t, http.StatusOK, discovery.Code)
+	require.NotContains(t, discovery.Body.String(), `id="delete-device-btn"`)
+
+	const deletePath = "/devices/edit/delete"
+	require.Equal(t, http.StatusMethodNotAllowed, send(http.MethodPut, deletePath, name, "").Code)
+	require.Equal(t, http.StatusBadRequest, send(http.MethodPost, deletePath, "", "").Code)
+	require.Equal(t, http.StatusNotFound, send(http.MethodPost, deletePath, "missing", "").Code)
+	require.Equal(t, http.StatusForbidden, send(http.MethodPost, deletePath, name, "https://other.example").Code)
+	before, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Equal(t, original, string(before))
+
+	response := send(http.MethodPost, deletePath, name, "")
+	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
+	require.Equal(t, http.StatusNotFound, send(http.MethodPost, deletePath, name, "").Code)
+
+	saved, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Contains(t, string(saved), "# Keep this comment.")
+	require.Contains(t, string(saved), "custom_setting: preserved")
+	info, err := os.Stat(filename)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
+	var config core.ServerConfig
+	require.NoError(t, yaml.Unmarshal(saved, &config))
+	require.Len(t, config.Devices, 2)
+	require.Equal(t, "other", config.Devices[0].Name)
+	require.Equal(t, "group", config.Devices[1].Name)
+	require.Equal(t, []string{"other"}, *config.Devices[1].Options.Devices)
+	require.Equal(t, []string{"other"}, config.Panels[0].Devices)
+	require.Empty(t, config.Rules)
+
+	devices := send(http.MethodGet, "/devices?deleted=1", "", "")
+	require.Equal(t, http.StatusOK, devices.Code)
+	require.Contains(t, devices.Body.String(), "Device deleted.")
+	require.NotContains(t, devices.Body.String(), name)
+
+	s.initialize(&config)
+	require.NotContains(t, s.devices, name)
+	require.Empty(t, s.rules)
+}
+
+func TestDeviceDeletionRemovesSeparateAndScheduledRules(t *testing.T) {
+	dir := t.TempDir()
+	filename, rulesPath := filepath.Join(dir, "dimmyd.conf.yaml"), filepath.Join(dir, "rules.conf.yaml")
+	configYAML := "devices: [{name: lamp, type: light}, {name: other, type: light}]\n"
+	require.NoError(t, os.WriteFile(filename, []byte(configYAML), 0o600))
+	rulesYAML := `# Keep this file comment.
+- triggers: [{device: other, key: brightness, condition: {operator: ">", value: 0}}]
+  receivers: [{device: lamp, key: brightness, value: "50"}]
+# Keep this rule comment.
+- triggers: [{device: other, key: brightness, condition: {operator: ">", value: 0}}]
+  receivers: [{device: other, key: brightness, value: "40"}]
+`
+	require.NoError(t, os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
+
+	config := core.ServerConfig{Filename: filename, RulesFilename: rulesPath}
+	require.NoError(t, yaml.Unmarshal([]byte(configYAML), &config))
+	require.NoError(t, yaml.Unmarshal([]byte(rulesYAML), &config.Rules))
+	s := &Server{}
+	s.initialize(&config)
+	unaffected := s.rules[1]
+	scheduled := dimmyDevices.NewRule(config.Rules[0], s.devices)
+	scheduled.SingleUse = true
+	s.rules = append(s.rules, scheduled)
+
+	const endpoint = "/devices/edit/delete"
+	send := func(method, url string, form url.Values) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, url, strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		s.DeleteDevice()(response, request)
+		return response
+	}
+
+	preview := send(http.MethodGet, endpoint+"?name=lamp", nil)
+	require.Equal(t, http.StatusOK, preview.Code)
+	require.JSONEq(t, `{"rules":2}`, preview.Body.String())
+	form := url.Values{"name": {"lamp"}, "rules": {"1"}}
+	require.Equal(t, http.StatusConflict, send(http.MethodPost, endpoint, form).Code)
+	unchanged, err := os.ReadFile(rulesPath)
+	require.NoError(t, err)
+	require.Equal(t, rulesYAML, string(unchanged))
+	unchanged, err = os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Equal(t, configYAML, string(unchanged))
+
+	form.Set("rules", "2")
+	deleted := send(http.MethodPost, endpoint, form)
+	require.Equal(t, http.StatusNoContent, deleted.Code, deleted.Body.String())
+	require.Equal(t, []*dimmyDevices.Rule{unaffected}, s.rules)
+	require.Len(t, s.config.Rules, 1)
+	s.devices["other"].SetCurrent(100)
+	require.True(t, unaffected.CheckTriggers())
+
+	remaining, err := os.ReadFile(rulesPath)
+	require.NoError(t, err)
+	require.Contains(t, string(remaining), "# Keep this rule comment.")
+	require.NotContains(t, string(remaining), "device: lamp")
+	var rules []core.RuleConfig
+	require.NoError(t, yaml.Unmarshal(remaining, &rules))
+	require.Equal(t, s.config.Rules, rules)
+	info, err := os.Stat(rulesPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }

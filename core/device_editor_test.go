@@ -78,3 +78,49 @@ devices:
 	require.False(t, *configured[0].Options.Hidden)
 	require.True(t, configured[0].Options.PreventResending)
 }
+
+func TestDeleteLastDevice(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "devices.yaml")
+	require.NoError(t, os.WriteFile(filename, []byte("devices: [{name: last, type: light}]\n"), 0o600))
+	deletion, err := PrepareDeviceDeletion(filename, "", "last")
+	require.NoError(t, err)
+	require.NoError(t, deletion.Apply())
+	devices, err := LoadConfiguredDevices(filename)
+	require.NoError(t, err)
+	require.Empty(t, devices)
+	_, err = PrepareDeviceDeletion(filename, "", "last")
+	require.ErrorIs(t, err, ErrDeviceNotFound)
+}
+
+func TestDeleteDeviceWithReferencedAnchorPreservesConfig(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "devices.yaml")
+	original := "devices:\n  - name: &label lamp\n    type: light\n  - name: other\n    type: light\n    label: *label\n"
+	require.NoError(t, os.WriteFile(filename, []byte(original), 0o600))
+	deletion, err := PrepareDeviceDeletion(filename, "", "lamp")
+	require.NoError(t, err)
+	require.Error(t, deletion.Apply())
+	data, err := os.ReadFile(filename)
+	require.NoError(t, err)
+	require.Equal(t, original, string(data))
+}
+
+func TestDeviceDeletionRestoresRulesIfConfigReplaceFails(t *testing.T) {
+	dir := t.TempDir()
+	filename, rulesPath := filepath.Join(dir, "dimmyd.conf.yaml"), filepath.Join(dir, "rules.conf.yaml")
+	require.NoError(t, os.WriteFile(filename, []byte("devices: [{name: lamp, type: light}]\n"), 0o600))
+	originalRules := "# Original file\n- receivers: [{device: lamp, key: brightness, value: 50}]\n"
+	require.NoError(t, os.WriteFile(rulesPath, []byte(originalRules), 0o600))
+
+	deletion, err := PrepareDeviceDeletion(filename, rulesPath, "lamp")
+	require.NoError(t, err)
+	require.Equal(t, 1, deletion.RuleCount)
+
+	// A directory at the config destination makes the final rename fail.
+	require.NoError(t, os.Rename(filename, filename+".original"))
+	require.NoError(t, os.Mkdir(filename, 0o700))
+	require.Error(t, deletion.Apply())
+
+	rules, err := os.ReadFile(rulesPath)
+	require.NoError(t, err)
+	require.Equal(t, originalRules, string(rules))
+}

@@ -162,6 +162,10 @@ func UpdateDeviceFields(filename, name, deviceType, room, protocol string, field
 			}
 		}
 	}
+	return writeDeviceConfig(filename, &doc)
+}
+
+func writeDeviceConfig(filename string, doc *yaml.Node) error {
 	info, err := os.Stat(filename)
 	if err != nil {
 		return err
@@ -174,7 +178,7 @@ func UpdateDeviceFields(filename, name, deviceType, room, protocol string, field
 	defer temp.Close()
 	encoder := yaml.NewEncoder(temp)
 	encoder.SetIndent(2)
-	if err := encoder.Encode(&doc); err != nil {
+	if err := encoder.Encode(doc); err != nil {
 		return err
 	}
 	if err := encoder.Close(); err != nil {
@@ -190,4 +194,110 @@ func UpdateDeviceFields(filename, name, deviceType, room, protocol string, field
 		return err
 	}
 	return os.Rename(temp.Name(), filename)
+}
+
+// PrepareDeviceDeletion identifies device and rule changes without writing.
+func PrepareDeviceDeletion(filename, rulesPath, name string) (*DeviceDeletion, error) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("config file must contain a YAML mapping")
+	}
+	root := doc.Content[0]
+	devices := configMappingValue(root, "devices")
+	if devices == nil || devices.Tag == "!!null" {
+		return nil, ErrDeviceNotFound
+	}
+	if devices.Kind != yaml.SequenceNode {
+		return nil, errors.New("config devices must be a YAML sequence")
+	}
+
+	index := -1
+	groups := make([]*yaml.Node, 0)
+	for i, node := range devices.Content {
+		var device struct {
+			Name string
+			Type string
+		}
+		if err := node.Decode(&device); err != nil {
+			return nil, err
+		}
+		if device.Name == name {
+			if index != -1 {
+				return nil, fmt.Errorf("multiple devices named %s", name)
+			}
+			index = i
+			continue
+		}
+		if device.Type == "group" {
+			groups = append(groups, node)
+		}
+	}
+	if index == -1 {
+		return nil, ErrDeviceNotFound
+	}
+	devices.Content = append(devices.Content[:index], devices.Content[index+1:]...)
+	for _, group := range groups {
+		removeDeviceMember(configMappingValue(configMappingValue(group, "options"), "devices"), name)
+	}
+	if panels := configMappingValue(root, "panels"); panels != nil && panels.Kind == yaml.SequenceNode {
+		for _, panel := range panels.Content {
+			removeDeviceMember(configMappingValue(panel, "devices"), name)
+		}
+	}
+
+	deletion := &DeviceDeletion{configPath: filename, config: doc}
+	if err := deletion.prepareRules(rulesPath, name); err != nil {
+		return nil, err
+	}
+	return deletion, nil
+}
+
+func configMappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func removeDeviceMember(members *yaml.Node, name string) {
+	if members == nil {
+		return
+	}
+	sequence := members
+	if sequence.Kind == yaml.AliasNode {
+		sequence = sequence.Alias
+	}
+	if sequence.Kind != yaml.SequenceNode {
+		return
+	}
+	kept := make([]*yaml.Node, 0, len(sequence.Content))
+	for _, entry := range sequence.Content {
+		value := entry
+		if value.Kind == yaml.AliasNode {
+			value = value.Alias
+		}
+		if value.Kind != yaml.ScalarNode || value.Value != name {
+			kept = append(kept, entry)
+		}
+	}
+	if len(kept) == len(sequence.Content) {
+		return
+	}
+	if members.Kind == yaml.AliasNode {
+		members.Kind, members.Tag = yaml.SequenceNode, "!!seq"
+		members.Value, members.Alias = "", nil
+	}
+	members.Content = kept
 }
