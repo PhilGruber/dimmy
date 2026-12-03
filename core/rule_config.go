@@ -29,3 +29,17 @@ func (r RuleConfig) ValidateTriggerFlags() error {
 	}
 	return nil
 }
+
+func (r RuleConfig) ReferencesDevice(name string) bool {
+	for _, trigger := range r.Triggers {
+		if trigger.DeviceName == name {
+			return true
+		}
+	}
+	for _, receiver := range r.Receivers {
+		if receiver.DeviceName == name {
+			return true
+		}
+	}
+	return false
+}

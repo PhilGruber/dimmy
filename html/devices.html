@@ -18,6 +18,7 @@
             <a class="back-link" href="/">Dashboard</a>
         </header>
         {{ if .Saved }}<div class="message success" role="status">Saved. Restart dimmyd to apply the changes.</div>{{ end }}
+        {{ if .Deleted }}<div class="message success" role="status">Device deleted. Restart dimmyd to apply the change.</div>{{ end }}
         <section class="table-card">
             <table>
                 <thead><tr><th>Icon</th><th>Label</th><th>MQTT topic</th><th>Type</th><th>Protocol</th><th>Battery</th><th>Actions</th></tr></thead>

@@ -19,6 +19,7 @@
 .save-modal-form input[readonly] { background: #f0f6f8; }
 .save-modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .save-modal-actions button { padding: 9px 14px; border: 0; border-radius: 7px; cursor: pointer; font: inherit; }
+#delete-device-btn { margin-right: auto; color: #841d1d; background: #fce8e8; }
 .primary-btn { color: white; background: #277a93; }
 .secondary-btn { color: #176b84; background: #e5f4f8; }
 .device-bounds { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

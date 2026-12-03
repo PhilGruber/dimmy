@@ -17,6 +17,7 @@ type Rule struct {
 	Triggers         []Trigger
 	Receivers        []Receiver
 	SingleUse        bool
+	missingTrigger   bool
 	lastFiredUpdates []*time.Time
 }
 
@@ -204,6 +205,7 @@ func NewRule(config core.RuleConfig, devices map[string]DeviceInterface) *Rule {
 	r.SingleUse = false
 	for _, triggerConfig := range config.Triggers {
 		if _, ok := devices[triggerConfig.DeviceName]; !ok {
+			r.missingTrigger = true
 			log.Printf("Device %s not found\n", triggerConfig.DeviceName)
 			continue
 		}
@@ -372,6 +374,10 @@ func makeComparable(value any, target any, numeric bool) (any, any, error) {
 }
 
 func (r *Rule) CheckTriggers() bool {
+	// Removing a device must never widen the conditions of a rule.
+	if r.missingTrigger {
+		return false
+	}
 	matches := 0
 	// Retained state may still match after firing; require a new reading before
 	// sending the same rule's commands again.
@@ -405,4 +411,18 @@ func (r *Rule) ClearTriggers() {
 			trigger.Condition.Clear()
 		}
 	}
+}
+
+func (r *Rule) ReferencesDevice(name string) bool {
+	for _, trigger := range r.Triggers {
+		if trigger.Device.GetName() == name {
+			return true
+		}
+	}
+	for _, receiver := range r.Receivers {
+		if receiver.Device.GetName() == name {
+			return true
+		}
+	}
+	return false
 }

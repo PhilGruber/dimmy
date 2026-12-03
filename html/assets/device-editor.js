@@ -7,6 +7,7 @@
     const room = document.getElementById('device-room-input');
     const protocol = document.getElementById('device-protocol-input');
     const submit = document.getElementById('confirm-save-btn');
+    const deleteButton = document.getElementById('delete-device-btn');
     const message = document.getElementById('message');
     let active = null;
 
@@ -157,6 +158,40 @@
         message.hidden = false;
     }
 
+    function showError(error) {
+        message.textContent = error.message;
+        message.className = 'message error';
+        modal.querySelector('.save-modal-topic').textContent = error.message;
+        message.hidden = false;
+    }
+
+    deleteButton.addEventListener('click', async () => {
+        if (!active || submit.disabled) return;
+        const deviceName = active.device.Name;
+        const fields = new URLSearchParams({ name: deviceName });
+        submit.disabled = deleteButton.disabled = true;
+        try {
+            const preview = await fetch(`/devices/edit/delete?${fields}`);
+            if (!preview.ok) throw new Error((await preview.text()).trim() || 'Could not check attached rules.');
+            const { rules } = await preview.json();
+            const warning = rules === 1 ? ' This also deletes 1 attached rule.'
+                : rules > 1 ? ` This also deletes ${rules} attached rules.` : '';
+            if (!window.confirm(`Delete "${deviceName}" from the configuration?${warning} Restart dimmyd to apply the deletion.`)) return;
+            fields.set('rules', rules);
+            const response = await fetch('/devices/edit/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: fields
+            });
+            if (!response.ok) throw new Error((await response.text()).trim() || 'Could not delete device.');
+            window.location.assign('/devices?deleted=1');
+        } catch (error) {
+            showError(error);
+        } finally {
+            submit.disabled = deleteButton.disabled = false;
+        }
+    });
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (!active || submit.disabled) return;
@@ -169,7 +204,7 @@
             const fields = readFields();
             if (fields !== originalFields) values.fields = fields;
         }
-        submit.disabled = true;
+        submit.disabled = deleteButton.disabled = true;
         try {
             const response = await fetch('/devices/edit/save', {
                 method: 'POST',
@@ -181,12 +216,9 @@
             Object.assign(edit.device, { Type: values.type, Room: values.room, Protocol: values.protocol });
             window.location.assign('/devices?saved=1');
         } catch (error) {
-            message.textContent = error.message;
-            message.className = 'message error';
-            modal.querySelector('.save-modal-topic').textContent = error.message;
+            showError(error);
         } finally {
-            submit.disabled = false;
-            message.hidden = false;
+            submit.disabled = deleteButton.disabled = false;
         }
     });
 })();

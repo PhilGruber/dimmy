@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -252,8 +253,9 @@ func (s *Server) EditDevices(webroot string) http.HandlerFunc {
 			Rooms        []string
 			DevicesJSON  template.JS
 			Saved        bool
+			Deleted      bool
 			Icons        []deviceIconChoice
-		}{devices, groups, rooms, template.JS(data), r.URL.Query().Get("saved") == "1", deviceIconChoices(webroot)}); err != nil {
+		}{devices, groups, rooms, template.JS(data), r.URL.Query().Get("saved") == "1", r.URL.Query().Get("deleted") == "1", deviceIconChoices(webroot)}); err != nil {
 			log.Println(err)
 		}
 	}
@@ -355,6 +357,97 @@ func (s *Server) SaveDeviceEdits() http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"message": "Saved. Restart dimmyd to apply the changes."})
 	}
+}
+
+func (s *Server) DeleteDevice() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var name string
+		var confirmedRules int
+		switch r.Method {
+		case http.MethodGet:
+			name = r.URL.Query().Get("name")
+		case http.MethodPost:
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "invalid form data", http.StatusBadRequest)
+				return
+			}
+			name = r.PostForm.Get("name")
+			count, err := strconv.Atoi(r.PostForm.Get("rules"))
+			if err != nil || count < 0 {
+				http.Error(w, "confirm the number of rules to delete", http.StatusBadRequest)
+				return
+			}
+			confirmedRules = count
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if name == "" {
+			http.Error(w, "device name is required", http.StatusBadRequest)
+			return
+		}
+
+		s.rulesMutex.Lock()
+		defer s.rulesMutex.Unlock()
+		s.mutex.Lock()
+		defer s.mutex.Unlock()
+
+		deletion, err := core.PrepareDeviceDeletion(s.config.Filename, s.config.RulesFilename, name)
+		if errors.Is(err, core.ErrDeviceNotFound) {
+			http.Error(w, "configured device not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("Could not prepare device deletion: %v", err)
+			http.Error(w, "could not read device or rule configuration", http.StatusInternalServerError)
+			return
+		}
+		count := deletion.RuleCount
+		for _, rule := range s.rules {
+			if rule != nil && rule.SingleUse && rule.ReferencesDevice(name) {
+				count++
+			}
+		}
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(struct {
+				Rules int `json:"rules"`
+			}{count})
+			return
+		}
+		if count != confirmedRules {
+			http.Error(w, "The number of attached rules changed. Review and confirm the deletion again.", http.StatusConflict)
+			return
+		}
+		if err := deletion.Apply(); err != nil {
+			log.Printf("Could not delete configured device: %v", err)
+			http.Error(w, "could not delete device or rule configuration", http.StatusInternalServerError)
+			return
+		}
+		s.removeRuntimeDeviceRules(name)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (s *Server) removeRuntimeDeviceRules(name string) {
+	kept := s.rules[:0]
+	for _, rule := range s.rules {
+		if rule != nil && rule.ReferencesDevice(name) {
+			for _, trigger := range rule.Triggers {
+				trigger.Device.RemoveRule(rule)
+			}
+			continue
+		}
+		kept = append(kept, rule)
+	}
+	clear(s.rules[len(kept):])
+	s.rules = kept
+	s.config.Rules = slices.DeleteFunc(s.config.Rules, func(rule core.RuleConfig) bool {
+		return rule.ReferencesDevice(name)
+	})
 }
 
 func (s *Server) ShowUnknownDevices(webroot string) http.HandlerFunc {
