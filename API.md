@@ -1,81 +1,105 @@
-# Dimmy API
+# Dimmy HTTP API
 
-## Connect
+**Example base URL** `http://localhost:8080`
 
-```bash
-# Use your configured HTTP port. The example daemon config uses 8080.
-DIMMY=http://localhost:8080
+When `user_password` is configured, authenticate with HTTP Basic using username `dimmy` and the configured password, or send a valid `dimmy_session` cookie. Missing or invalid credentials return `401`. Rate-limited requests return `429` with `Retry-After`.
 
-# When user_password is configured, curl prompts for it.
-api() { curl --fail-with-body --silent --show-error --user dimmy "$@"; }
-
-# With password protection disabled, use this helper instead.
-# api() { curl --fail-with-body --silent --show-error "$@"; }
-
-# Invalid credentials return 401. Rate-limited requests return 429 with Retry-After.
-```
+Send JSON request bodies with `Content-Type: application/json`. Error bodies are generally plain text.
 
 ## `GET /api/status`
 
-```bash
-# List devices. The JSON object is keyed by device name.
-# Inspect Triggers and Receivers for the field names used in rules and commands.
-api "$DIMMY/api/status"
+**200 OK** · A JSON object keyed by device name. `Triggers` and `Receivers` list the keys available for rules and commands. Fields vary by device type.
+
+Example response (selected fields)
+
+```json
+{
+  "Bedroom Lamp": {
+    "Type": "light",
+    "brightness": 35,
+    "target": 35,
+    "Triggers": ["brightness"],
+    "Receivers": ["brightness", "duration"]
+  }
+}
 ```
 
 ## `POST /api/switch`
 
-```bash
-# Set a light to 35% over two seconds. Send value as a string.
-# Success means the command was queued.
-api --json '{"device":"Bedroom Lamp","key":"brightness","value":"35","duration":2}' \
-  "$DIMMY/api/switch"
+| Request field | Type | Meaning |
+| --- | --- | --- |
+| `device` | string | Configured device name or comma-separated names |
+| `key` | string | Control key, such as `brightness` or `position` |
+| `value` | string | Command value. Dimmable devices accept relative values such as `+10`. |
+| `duration` | integer | Optional transition duration in seconds. Defaults to `0`. |
 
-# Increase the current brightness by 10 percentage points.
-api --json '{"device":"Bedroom Lamp","key":"brightness","value":"+10"}' \
-  "$DIMMY/api/switch"
+Example request to set a light to 35% over two seconds
 
-# Set a generic blind's position using its configured control key.
-api --json '{"device":"Schlafzimmer-Rollo","key":"position","value":"52"}' \
-  "$DIMMY/api/switch"
+```json
+{"device":"Bedroom Lamp","key":"brightness","value":"35","duration":2}
 ```
+
+Example request to set a blind’s position
+
+```json
+{"device":"Schlafzimmer-Rollo","key":"position","value":"52"}
+```
+
+**200 OK** · The response contains `data` set to `"Success"`, the parsed request in `input`, and a `message`. The command has been queued. **400 Bad Request** for invalid JSON or **413 Content Too Large** above 1 MiB.
 
 ## `GET /api/sensor-history/{device}/{sensor}`
 
-```bash
-# URL-encode the device and sensor path segments. Here %20 is a space.
-# Returns stored readings newest first. Time is a timestamp and Value is a string.
-# Example reading {"Time":"2026-12-02T18:04:00Z","Value":"21.4"}
-api "$DIMMY/api/sensor-history/Bedroom%20Climate/temperature"
+| Path parameter | Type | Meaning |
+| --- | --- | --- |
+| `device` | string | URL-encoded device name |
+| `sensor` | string | URL-encoded sensor key |
+
+Example path `/api/sensor-history/Bedroom%20Climate/temperature`
+
+**200 OK** · An array of stored readings, newest first. `Time` is an RFC 3339 timestamp and `Value` is a string. **500 Internal Server Error** if history cannot be read.
+
+```json
+[
+  {"Time":"2026-12-02T18:04:00Z","Value":"21.4"},
+  {"Time":"2026-12-02T18:03:00Z","Value":"21.3"}
+]
 ```
 
 ## `PUT /api/rules`
 
-```bash
-# Replaces the entire persistent rule list. Include every rule you want to keep.
-# On a changed temperature reading above 25, set the light to 35% after 5 seconds.
-# Use actual device names and keys from /api/status.
-# Optional on_change can be true on one trigger per rule.
-api --request PUT --json @- "$DIMMY/api/rules" <<'JSON'
+**Replaces the entire persistent rule list.** Submit a JSON array containing all rules to keep. An empty array clears persistent rules. Scheduled single-use rules are handled separately.
+
+| Request field | Type | Meaning |
+| --- | --- | --- |
+| `triggers[]` | object | A `device` and trigger `key` from status, with a `condition` |
+| `triggers[].condition` | object | `operator` (`=`, `==`, `!=`, `<`, `<=`, `>`, `>=`), a `value` to compare, and optional `delay` in seconds |
+| `triggers[].on_change` | boolean | Optional. At most one trigger per rule may set it to `true`. |
+| `receivers[]` | object | A `device` and control `key` from status, a string `value`, and optional nonnegative `delay` in seconds |
+
+Example request to schedule dimming five seconds after a changed temperature reading above 25
+
+```json
 [
   {
     "triggers": [
-      {"device":"Bedroom Climate","key":"temperature","on_change":true,"condition":{"operator":">","value":25}}
+      {
+        "device": "Bedroom Climate",
+        "key": "temperature",
+        "on_change": true,
+        "condition": {"operator":">","value":25}
+      }
     ],
     "receivers": [
       {"device":"Bedroom Lamp","key":"brightness","value":"35","delay":5}
     ]
   }
 ]
-JSON
-# Success returns {"ok":true}.
 ```
+
+**200 OK** with `{"ok":true}`. **400 Bad Request** for invalid rules or **500 Internal Server Error** if saving fails.
 
 ## `DELETE /api/rules/single-use/{id}`
 
-```bash
-# Use the scheduled rule ID from data-delete-single-use on its Delete button in /rules/edit.
-# Returns 204 on deletion or 404 if the scheduled rule has already gone.
-RULE_ID='0ebd820c-64e1-45bb-b5e8-66f9b26c2cea'
-api --request DELETE "$DIMMY/api/rules/single-use/$RULE_ID"
-```
+`id` is the scheduled rule UUID. The rules editor at `/rules/edit` exposes it in the Delete button’s `data-delete-single-use` attribute. This operation has no request body.
+
+**204 No Content** if deleted. **404 Not Found** if the scheduled rule no longer exists.
