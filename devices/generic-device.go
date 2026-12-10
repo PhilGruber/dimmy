@@ -3,6 +3,7 @@ package devices
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -27,13 +28,14 @@ type SensorHistory struct {
 type GenericDevice struct {
 	Device
 
-	Sensors         []core.Sensor           `json:"Sensors"`
-	Controls        []core.Control          `json:"Controls"`
-	Values          map[string]*SensorValue `json:"Values"`
-	hasHistory      bool
-	historyDB       core.SensorHistoryStore
-	commandDuration int
-	valueMutex      *sync.RWMutex
+	Sensors          []core.Sensor           `json:"Sensors"`
+	Controls         []core.Control          `json:"Controls"`
+	Values           map[string]*SensorValue `json:"Values"`
+	hasHistory       bool
+	historyDB        core.SensorHistoryStore
+	commandDuration  int
+	valueMutex       *sync.RWMutex
+	boolObservations map[string]boolControlObservation
 }
 
 func NewDevice(config core.DeviceConfig, historyDB ...core.SensorHistoryStore) *GenericDevice {
@@ -188,32 +190,48 @@ func (d *GenericDevice) UpdateFromMessage(data map[string]any) {
 			d.Triggers = append(d.Triggers, key)
 			d.Values[key] = &SensorValue{LastChanged: time.Unix(0, 0), History: make([]SensorHistory, 0)}
 		}
-		if d.likelyControl(key) && !d.hasControl(key) {
-			controlType := core.ControlTypeBool
-			var minValue *int
-			var maxValue *int
-			if key == "brightness" {
-				controlType = core.ControlTypeScale
-				minValue = core.ToPtr(0)
-				maxValue = core.ToPtr(254)
-			}
-			control := core.Control{
-				Name:         key,
-				Icon:         getIcon(key),
-				Type:         controlType,
-				Hidden:       false,
-				Min:          minValue,
-				Max:          maxValue,
-				NeedsSending: false,
-				Value:        nil,
-			}
-			d.Controls = append(d.Controls, control)
-			if !d.hasSensor(key) {
-				d.Triggers = append(d.Triggers, key)
-			}
-			d.Receivers = append(d.Receivers, key)
-		}
+		d.discoverControl(key, value)
 	}
+}
+
+func (d *GenericDevice) discoverControl(key string, value any) {
+	values := d.observeBoolControl(key, value)
+	index := d.controlIndex(key)
+	if values == nil && !d.likelyControl(key) {
+		if index >= 0 {
+			d.Controls = slices.Delete(d.Controls, index, index+1)
+			d.Receivers = removeField(d.Receivers, key)
+			if !d.hasSensor(key) {
+				d.Triggers = removeField(d.Triggers, key)
+			}
+		}
+		return
+	}
+	if index < 0 {
+		index = len(d.Controls)
+		d.Controls = append(d.Controls, core.Control{Name: key, Icon: getIcon(key), Type: core.ControlTypeBool})
+		if !d.hasSensor(key) {
+			d.Triggers = append(d.Triggers, key)
+		}
+		d.Receivers = append(d.Receivers, key)
+	}
+
+	control := &d.Controls[index]
+	if values != nil {
+		control.Type = core.ControlTypeBool
+		control.Min, control.Max = nil, nil
+		control.Values = values
+		return
+	}
+	control.Values = nil
+	if key == "brightness" && control.Type != core.ControlTypeScale {
+		control.Type = core.ControlTypeScale
+		control.Min, control.Max = core.ToPtr(0), core.ToPtr(254)
+	}
+}
+
+func removeField(fields []string, key string) []string {
+	return slices.DeleteFunc(fields, func(field string) bool { return field == key })
 }
 
 func (d *GenericDevice) hasSensor(name string) bool {
@@ -225,13 +243,8 @@ func (d *GenericDevice) hasSensor(name string) bool {
 	return false
 }
 
-func (d *GenericDevice) hasControl(name string) bool {
-	for _, control := range d.Controls {
-		if control.Name == name {
-			return true
-		}
-	}
-	return false
+func (d *GenericDevice) controlIndex(name string) int {
+	return slices.IndexFunc(d.Controls, func(control core.Control) bool { return control.Name == name })
 }
 
 func (d *GenericDevice) HasSensors() bool {
@@ -254,6 +267,9 @@ func (d *GenericDevice) setControlValue(key string, value any, send bool) {
 
 	for idx, control := range d.Controls {
 		if control.Name == key {
+			if control.Type == core.ControlTypeBool {
+				value = valueForBoolControl(control, value, send)
+			}
 			d.Controls[idx].Value = value
 			d.Controls[idx].NeedsSending = send
 			//			log.Printf("[%32s] Setting control %s to %v (send=%v)\n", d.Name, key, value, send)
@@ -368,7 +384,7 @@ func (d *GenericDevice) ProcessRequest(request core.SwitchRequest) {
 		log.Printf("[%32s] Warning: No key specified in request. Defaulting to %s\n", d.Name, request.Key)
 	}
 
-	if len(request.Value) > 0 && (request.Value[0] == '+' || request.Value[0] == '-') {
+	if d.isRelativeControlRequest(request) {
 		value, err := strconv.ParseFloat(request.Value, 64)
 		if err != nil {
 			log.Printf("[%32s] Can't convert %s to number: %s\n", d.Name, request.Value, err.Error())
