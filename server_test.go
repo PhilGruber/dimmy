@@ -70,7 +70,9 @@ func TestSaveUnknownDevice(t *testing.T) {
 	device := dimmyDevices.NewDeviceFromMessage(topic, map[string]any{
 		"temperature": 21.5,
 		"humidity":    48.0,
+		"state":       "On",
 	})
+	device.UpdateFromMessage(map[string]any{"state": "oFF"})
 	server := &Server{
 		devices:        make(map[string]dimmyDevices.DeviceInterface),
 		unknownDevices: map[string]dimmyDevices.DeviceInterface{topic: device},
@@ -110,6 +112,12 @@ func TestSaveUnknownDevice(t *testing.T) {
 	require.Equal(t, "Kitchen", config.Devices[0].Room)
 	require.Equal(t, "Kitchen", server.devices["Kitchen Sensor"].GetRoom())
 	require.Len(t, *config.Devices[0].Options.Sensors, 2)
+	require.NotNil(t, config.Devices[0].Options.Controls)
+	controls := *config.Devices[0].Options.Controls
+	require.Len(t, controls, 1)
+	require.Equal(t, "state", controls[0].Name)
+	require.Equal(t, core.ControlTypeBool, controls[0].Type)
+	require.Equal(t, []any{"On", "oFF"}, controls[0].Values)
 }
 
 func TestSaveUnknownDeviceInvalidTypeReleasesLock(t *testing.T) {

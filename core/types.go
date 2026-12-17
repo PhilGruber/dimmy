@@ -117,7 +117,8 @@ type Control struct {
 	Max          *int        `yaml:"max,omitempty"`
 	NeedsSending bool        `yaml:"-"`
 	Value        any         `yaml:"-"`
-	Values       any         `yaml:"values,omitempty"`
+	// Bool controls can specify two strings in on, off order.
+	Values any `yaml:"values,omitempty"`
 }
 
 func (c *Control) GetType() string {
