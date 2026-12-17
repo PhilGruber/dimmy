@@ -1,0 +1,42 @@
+services:
+  dimmy:
+    build: .
+    # Or use a published image once you have one:
+    # image: ghcr.io/philgruber/dimmy:latest
+    restart: unless-stopped
+    depends_on: [mosquitto]
+    ports:
+      - "8080:8080"          # web UI + API (password protected)
+    environment:
+      TZ: Europe/Berlin      # set your timezone; time/sunrise rules depend on it
+      DIMMY_MQTT_SERVER: mosquitto
+      # DIMMY_PASSWORD: change-me   # optional; otherwise a random one is printed on first start
+    volumes:
+      - dimmy-config:/etc/dimmy
+      - dimmy-data:/var/lib/dimmy
+      - ./scripts:/home/dimmy/scripts:ro   # executable scripts with a #! line for "shell" devices
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    # Only reachable from other containers. If zigbee2mqtt/Tasmota run on other
+    # machines, publish the port AND configure authentication first:
+    # ports: ["1883:1883"]
+
+  # Optional: Zigbee coordinator support. Adjust the device path for your dongle.
+  # zigbee2mqtt:
+  #   image: koenkk/zigbee2mqtt
+  #   restart: unless-stopped
+  #   depends_on: [mosquitto]
+  #   volumes: [z2m-data:/app/data]
+  #   devices: ["/dev/ttyUSB0:/dev/ttyUSB0"]
+  #   environment: {TZ: Europe/Berlin}
+
+volumes:
+  dimmy-config:
+  dimmy-data:
+  mosquitto-data:
+  # z2m-data:
